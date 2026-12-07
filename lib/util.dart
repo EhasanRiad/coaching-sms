@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -175,5 +176,30 @@ class Settings {
   static Future<void> save(String key, String value) async {
     final p = await SharedPreferences.getInstance();
     await p.setString(key, value);
+  }
+
+  // ---------- local recharge request history (Settings page) ----------
+  static Future<List<Map<String, dynamic>>> getRechargeHistory() async {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString('recharge_history');
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<void> addRechargeHistory(Map<String, dynamic> entry) async {
+    final list = await getRechargeHistory();
+    list.insert(0, entry);
+    final trimmed = list.length > 10 ? list.sublist(0, 10) : list;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('recharge_history', jsonEncode(trimmed));
   }
 }

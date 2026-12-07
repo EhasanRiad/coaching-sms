@@ -77,6 +77,32 @@ class SmsLogEntry {
       );
 }
 
+class BatchAttendance {
+  final String name;
+  final int total; // students in the batch
+  final int present;
+  final int absent;
+  final int late;
+  BatchAttendance(this.name, this.total, this.present, this.absent, this.late);
+}
+
+class DayAttendance {
+  final String date;
+  final int present; // present + late
+  final int marked; // present + absent + late
+  DayAttendance(this.date, this.present, this.marked);
+}
+
+class SmsStats {
+  final int sentToday;
+  final int totalSent;
+  final int failed;
+  final int pending;
+  final int creditUsed; // sum of segments over sent messages
+  SmsStats(this.sentToday, this.totalSent, this.failed, this.pending,
+      this.creditUsed);
+}
+
 class AppDb {
   static final AppDb _i = AppDb._();
   factory AppDb() => _i;
@@ -255,6 +281,96 @@ class AppDb {
         "SELECT COUNT(*) c FROM sms_log WHERE status = 'sent' AND created_at LIKE ?",
         ['${todayIso()}%']);
     return (r.first['c'] as num).toInt();
+  }
+
+  // ---------- reports / dashboard helpers ----------
+
+  /// Today's absent students whose absence SMS has NOT been sent yet:
+  /// no sms_log row with status 'sent' to their guardian phone dated today.
+  Future<List<Student>> absentWithoutSms(String date) async {
+    final d = await db;
+    final rows = await d.rawQuery(
+      'SELECT s.id, s.name, s.batch, s.guardian_phone, s.subject '
+      'FROM attendance a JOIN students s ON s.id = a.student_id '
+      "WHERE a.date = ? AND a.status = 'absent' "
+      'AND NOT EXISTS (SELECT 1 FROM sms_log l '
+      '  WHERE l.to_number = s.guardian_phone '
+      "  AND l.status = 'sent' "
+      '  AND substr(l.created_at, 1, 10) = ?) '
+      'ORDER BY s.name',
+      [date, date],
+    );
+    return rows.map(Student.fromMap).toList();
+  }
+
+  /// Per-batch attendance breakdown for one date.
+  Future<List<BatchAttendance>> batchAttendanceFor(String date) async {
+    final d = await db;
+    final rows = await d.rawQuery(
+      'SELECT b.name AS name, '
+      '(SELECT COUNT(*) FROM students st WHERE st.batch = b.name) AS total, '
+      "(SELECT COUNT(*) FROM attendance a JOIN students st ON st.id = a.student_id WHERE st.batch = b.name AND a.date = ? AND a.status = 'present') AS present, "
+      "(SELECT COUNT(*) FROM attendance a JOIN students st ON st.id = a.student_id WHERE st.batch = b.name AND a.date = ? AND a.status = 'absent') AS absent, "
+      "(SELECT COUNT(*) FROM attendance a JOIN students st ON st.id = a.student_id WHERE st.batch = b.name AND a.date = ? AND a.status = 'late') AS late "
+      'FROM batches b ORDER BY b.id',
+      [date, date, date],
+    );
+    return rows
+        .map((r) => BatchAttendance(
+              '${r['name']}',
+              (r['total'] as num).toInt(),
+              (r['present'] as num).toInt(),
+              (r['absent'] as num).toInt(),
+              (r['late'] as num).toInt(),
+            ))
+        .toList();
+  }
+
+  /// Attendance for the last 7 days (oldest first, today last).
+  Future<List<DayAttendance>> last7DaysAttendance() async {
+    final d = await db;
+    final out = <DayAttendance>[];
+    final now = DateTime.now();
+    for (var i = 6; i >= 0; i--) {
+      final day = now.subtract(Duration(days: i));
+      String p(int x) => x.toString().padLeft(2, '0');
+      final iso = '${day.year}-${p(day.month)}-${p(day.day)}';
+      final rows = await d.rawQuery(
+          'SELECT status, COUNT(*) c FROM attendance WHERE date = ? GROUP BY status',
+          [iso]);
+      var present = 0, absent = 0, late = 0;
+      for (final r in rows) {
+        final c = (r['c'] as num).toInt();
+        if (r['status'] == 'present') present = c;
+        if (r['status'] == 'absent') absent = c;
+        if (r['status'] == 'late') late = c;
+      }
+      out.add(DayAttendance(iso, present + late, present + absent + late));
+    }
+    return out;
+  }
+
+  /// Aggregate SMS stats from the local sms_log.
+  Future<SmsStats> smsStats() async {
+    final d = await db;
+    Future<int> count(String sql, [List<Object?> args = const []]) async {
+      final r = await d.rawQuery(sql, args);
+      return (r.first['c'] as num?)?.toInt() ?? 0;
+    }
+
+    final today = todayIso();
+    final sentToday = await count(
+        "SELECT COUNT(*) c FROM sms_log WHERE status = 'sent' AND substr(created_at, 1, 10) = ?",
+        [today]);
+    final totalSent =
+        await count("SELECT COUNT(*) c FROM sms_log WHERE status = 'sent'");
+    final failed =
+        await count("SELECT COUNT(*) c FROM sms_log WHERE status = 'failed'");
+    final pending =
+        await count("SELECT COUNT(*) c FROM sms_log WHERE status = 'pending'");
+    final creditUsed = await count(
+        "SELECT COALESCE(SUM(segments), 0) c FROM sms_log WHERE status = 'sent'");
+    return SmsStats(sentToday, totalSent, failed, pending, creditUsed);
   }
 
   // ---------- seed demo data (first launch only) ----------

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'attendance_page.dart';
+import 'config.dart';
 import 'db.dart';
+import 'pin_lock.dart';
+import 'reports_page.dart';
 import 'sms_pages.dart';
 import 'sms_service.dart';
 import 'students_page.dart';
@@ -48,7 +52,7 @@ class CoachingSmsApp extends StatelessWidget {
           foregroundColor: Colors.white,
         ),
       ),
-      home: const HomeShell(),
+      home: const PinGate(child: HomeShell()),
     );
   }
 }
@@ -65,26 +69,34 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
-      DashboardPage(onGoSms: () => setState(() => _tab = 3)),
+      const DashboardPage(),
       const StudentsPage(),
       const AttendancePage(),
       const SmsHomePage(),
       const SettingsPage(),
     ];
-    return Scaffold(
-      body: pages[_tab],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        backgroundColor: Colors.white,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.grid_view), label: 'ড্যাশবোর্ড'),
-          NavigationDestination(icon: Icon(Icons.groups), label: 'ছাত্র'),
-          NavigationDestination(
-              icon: Icon(Icons.assignment_turned_in), label: 'হাজিরা'),
-          NavigationDestination(icon: Icon(Icons.sms), label: 'SMS'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'সেটিংস'),
-        ],
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _tab != 0) {
+          setState(() => _tab = 0);
+        }
+      },
+      child: Scaffold(
+        body: pages[_tab],
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (i) => setState(() => _tab = i),
+          backgroundColor: Colors.white,
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.grid_view), label: 'ড্যাশবোর্ড'),
+            NavigationDestination(icon: Icon(Icons.groups), label: 'ছাত্র'),
+            NavigationDestination(
+                icon: Icon(Icons.assignment_turned_in), label: 'হাজিরা'),
+            NavigationDestination(icon: Icon(Icons.sms), label: 'SMS'),
+            NavigationDestination(icon: Icon(Icons.settings), label: 'সেটিংস'),
+          ],
+        ),
       ),
     );
   }
@@ -92,25 +104,71 @@ class _HomeShellState extends State<HomeShell> {
 
 // ---------------- Dashboard ----------------
 
-class DashboardPage extends StatelessWidget {
-  final VoidCallback onGoSms;
-  const DashboardPage({super.key, required this.onGoSms});
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  _DashData? _data;
+  bool _sendingAbsent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amount.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    final d = await _DashData.load(todayIso());
+    if (!mounted) return;
+    setState(() => _data = d);
+  }
+
+  /// Sends the absence SMS for real (not just navigation) to every
+  /// student in the "SMS বাকি" list, then refreshes the dashboard.
+  Future<void> _sendAbsentSms() async {
+    final d = _data;
+    if (d == null || d.absentList.isEmpty || _sendingAbsent) return;
+    setState(() => _sendingAbsent = true);
+    final tpl = await Settings.getAbsenceTemplate();
+    final date = todayIso();
+    final messages = <Map<String, String>>[
+      for (final s in d.absentList)
+        {
+          'to': s.guardianPhone,
+          'name': s.name,
+          'text': fillTemplate(tpl, name: s.name, date: bn(date)),
+        }
+    ];
+    final result = await SmsService.sendOrQueue(messages);
+    if (!mounted) return;
+    setState(() => _sendingAbsent = false);
+    await showSmsResultDialog(context, result);
+    await _load();
+  }
+
+  void _goTab(int tab) {
+    final shell = context.findAncestorStateOfType<_HomeShellState>();
+    shell?.setState(() => shell._tab = tab);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final date = todayIso();
+    final d = _data;
+    if (d == null) {
+      return const SafeArea(
+          child: Center(child: CircularProgressIndicator()));
+    }
+    final pct = d.totalStudents == 0
+        ? 0
+        : ((d.presentToday + d.lateToday) * 100 / d.totalStudents).round();
     return SafeArea(
-      child: FutureBuilder<_DashData>(
-        future: _DashData.load(date),
-        builder: (context, snap) {
-          final d = snap.data;
-          if (d == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final pct = d.totalStudents == 0
-              ? 0
-              : ((d.presentToday + d.lateToday) * 100 / d.totalStudents).round();
-          return ListView(
+      child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
               Row(
@@ -225,14 +283,22 @@ class DashboardPage extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      _quick(context, Icons.assignment_turned_in, 'হাজিরা',
-                          const Color(0xFFEDE9FE), const Color(0xFF4338CA), 2),
-                      _quick(context, Icons.sms, 'SMS', const Color(0xFFD1FAE5),
-                          const Color(0xFF059669), 3),
-                      _quick(context, Icons.groups, 'ছাত্র', const Color(0xFFEDE9FE),
-                          const Color(0xFF7C3AED), 1),
-                      _quick(context, Icons.bar_chart, 'রিপোর্ট',
-                          const Color(0xFFFEF3C7), const Color(0xFFD97706), 2),
+                      _quick(Icons.assignment_turned_in, 'হাজিরা',
+                          const Color(0xFFEDE9FE), const Color(0xFF4338CA),
+                          () => _goTab(2)),
+                      _quick(Icons.sms, 'SMS', const Color(0xFFD1FAE5),
+                          const Color(0xFF059669), () => _goTab(3)),
+                      _quick(Icons.groups, 'ছাত্র', const Color(0xFFEDE9FE),
+                          const Color(0xFF7C3AED), () => _goTab(1)),
+                      _quick(
+                          Icons.bar_chart,
+                          'রিপোর্ট',
+                          const Color(0xFFFEF3C7),
+                          const Color(0xFFD97706),
+                          () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const ReportsPage()))),
                     ],
                   ),
                 ),
@@ -276,41 +342,112 @@ class DashboardPage extends StatelessWidget {
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('আজ অনুপস্থিত',
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text('আজ অনুপস্থিত — SMS বাকি',
                                 style: TextStyle(
                                     fontSize: 16, fontWeight: FontWeight.bold)),
-                            Text('${bn(d.absentList.length)} জন',
-                                style: const TextStyle(color: Colors.grey)),
-                            if (d.absentList.isNotEmpty)
-                              Text(
-                                d.absentList.map((s) => s.name).take(4).join(', '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.grey, fontSize: 12),
+                          ),
+                          if (d.absentList.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEE2E2),
+                                borderRadius: BorderRadius.circular(20),
                               ),
+                              child: Text('${bn(d.absentList.length)} জন',
+                                  style: const TextStyle(
+                                      color: Color(0xFFDC2626),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (d.absentList.isEmpty)
+                        const Row(
+                          children: [
+                            Icon(Icons.check_circle,
+                                color: Color(0xFF059669), size: 22),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                  'আজ সবার অনুপস্থিতির SMS পাঠানো হয়েছে',
+                                  style: TextStyle(
+                                      color: Color(0xFF059669),
+                                      fontWeight: FontWeight.w600)),
+                            ),
                           ],
+                        )
+                      else ...[
+                        for (final s in d.absentList.take(4))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Row(
+                              children: [
+                                initialAvatar(s.name, size: 40),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(s.name,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w600)),
+                                      Text(s.batch,
+                                          style: const TextStyle(
+                                              color: Colors.grey,
+                                              fontSize: 12)),
+                                    ],
+                                  ),
+                                ),
+                                Text(bn(s.guardianPhone),
+                                    style:
+                                        const TextStyle(color: Colors.grey)),
+                              ],
+                            ),
+                          ),
+                        if (d.absentList.length > 4)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                                'আরও ${bn(d.absentList.length - 4)} জন…',
+                                style: const TextStyle(color: Colors.grey)),
+                          ),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _sendingAbsent ? null : _sendAbsentSms,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F766E),
+                              minimumSize: const Size.fromHeight(48),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            icon: _sendingAbsent
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                        color: Colors.white, strokeWidth: 2.5))
+                                : const Icon(Icons.send, size: 19),
+                            label: Text(
+                                _sendingAbsent ? 'পাঠানো হচ্ছে…' : 'SMS দিন'),
+                          ),
                         ),
-                      ),
-                      FilledButton(
-                        onPressed: onGoSms,
-                        style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF0F766E)),
-                        child: const Text('SMS দিন'),
-                      ),
+                      ],
                     ],
                   ),
                 ),
               ),
             ],
-          );
-        },
-      ),
+          ),
     );
   }
 
@@ -334,13 +471,10 @@ class DashboardPage extends StatelessWidget {
     );
   }
 
-  Widget _quick(BuildContext context, IconData icon, String label, Color bg,
-      Color fg, int tab) {
+  Widget _quick(IconData icon, String label, Color bg, Color fg,
+      VoidCallback onTap) {
     return InkWell(
-      onTap: () {
-        final shell = context.findAncestorStateOfType<_HomeShellState>();
-        shell?.setState(() => shell._tab = tab);
-      },
+      onTap: onTap,
       child: Column(
         children: [
           Container(
@@ -383,8 +517,7 @@ class _DashData {
     final att = await db.attendanceFor(date);
     final present = att.values.where((v) => v == 'present').length;
     final late = att.values.where((v) => v == 'late').length;
-    final absentStudents =
-        all.where((s) => att[s.id] == 'absent').toList();
+    final absentStudents = await db.absentWithoutSms(date);
     final batches = await db.batches();
     final stats = <_BatchStat>[];
     for (final b in batches) {
@@ -419,12 +552,17 @@ class _SettingsPageState extends State<SettingsPage> {
   final _institute = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _amount = TextEditingController();
+  final _trx = TextEditingController();
+  final _senderNumber = TextEditingController();
   int _balance = 0;
   bool _loggedIn = false;
   String _savedEmail = '';
   bool _loggingIn = false;
   bool _refreshing = false;
   bool _savingProfile = false;
+  bool _submittingRecharge = false;
+  List<Map<String, dynamic>> _rechargeHistory = [];
   String? _loginError;
 
   @override
@@ -438,11 +576,13 @@ class _SettingsPageState extends State<SettingsPage> {
     final bal = await Settings.getCachedBalance();
     final token = await Settings.getToken();
     final email = await Settings.getEmail();
+    final history = await Settings.getRechargeHistory();
     if (!mounted) return;
     setState(() {
       _balance = bal;
       _loggedIn = token != null;
       _savedEmail = email;
+      _rechargeHistory = history;
     });
   }
 
@@ -451,6 +591,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _institute.dispose();
     _email.dispose();
     _password.dispose();
+    _amount.dispose();
+    _trx.dispose();
+    _senderNumber.dispose();
     super.dispose();
   }
 
@@ -527,6 +670,288 @@ class _SettingsPageState extends State<SettingsPage> {
       _loginError = null;
     });
     _snack('লগআউট হয়েছে');
+  }
+
+  int get _estimatedCredits {
+    final amount = double.tryParse(_amount.text.trim()) ?? 0;
+    if (amount <= 0) return 0;
+    return (amount / smsRateTaka).round();
+  }
+
+  Future<void> _submitRecharge() async {
+    final token = await Settings.getToken();
+    if (token == null) {
+      _snack('আগে MF Cloud-এ লগইন করুন');
+      return;
+    }
+    final amount = double.tryParse(_amount.text.trim()) ?? 0;
+    final trx = _trx.text.trim();
+    final sender = _senderNumber.text.trim();
+    if (amount <= 0) {
+      _snack('সঠিক পরিমাণ (৳) লিখুন');
+      return;
+    }
+    if (trx.isEmpty) {
+      _snack('ট্রানজেকশন আইডি লিখুন');
+      return;
+    }
+    if (sender.isEmpty) {
+      _snack('যে নম্বর থেকে পাঠিয়েছেন তা লিখুন');
+      return;
+    }
+    final credits = _estimatedCredits;
+    final email = await Settings.getEmail();
+    setState(() => _submittingRecharge = true);
+    final result = await SmsService.submitRecharge(
+      email: email,
+      amount: amount,
+      trxId: trx,
+      senderNumber: sender,
+      credits: credits,
+    );
+    if (!mounted) return;
+    setState(() => _submittingRecharge = false);
+    if (!result.ok) {
+      _snack(result.message);
+      return;
+    }
+    await Settings.addRechargeHistory({
+      'amount': amount % 1 == 0 ? amount.toInt() : amount,
+      'trx_id': trx,
+      'sender_number': sender,
+      'credits': credits,
+      'status': 'যাচাই চলছে',
+      'date': todayIso(),
+    });
+    final history = await Settings.getRechargeHistory();
+    if (!mounted) return;
+    setState(() {
+      _rechargeHistory = history;
+      _amount.clear();
+      _trx.clear();
+      _senderNumber.clear();
+    });
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.check_circle, size: 64, color: Color(0xFF059669)),
+            const SizedBox(height: 12),
+            const Text('অনুরোধ গৃহীত হয়েছে',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text(
+              'যাচাই করে আপনার অ্যাকাউন্টে ${bn(credits)} ক্রেডিট যোগ করা হবে।',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ],
+        ),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+              child: const Text('ঠিক আছে', style: TextStyle(fontSize: 16)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rechargeCard() {
+    final credits = _estimatedCredits;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('SMS ক্রেডিট রিচার্জ',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            const Text(
+                'নিচের bKash নম্বরে টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন — যাচাই হলে ক্রেডিট যোগ হবে।',
+                style: TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFCE7F3),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.account_balance_wallet_outlined,
+                      color: Color(0xFFDB2777)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('bKash (পার্সোনাল)',
+                            style:
+                                TextStyle(color: Colors.grey, fontSize: 12)),
+                        Text(bn(bkashNumber),
+                            style: const TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          const ClipboardData(text: bkashNumber));
+                      _snack('নম্বর কপি হয়েছে');
+                    },
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('কপি'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDB2777),
+                      side: const BorderSide(color: Color(0xFFF9A8D4)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text('প্রতি SMS: ৳০.৪৫',
+                style: TextStyle(
+                    color: Colors.grey, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _amount,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: _dec('পরিমাণ (৳)', Icons.payments_outlined),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (credits > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Text('≈ ${bn(credits)} ক্রেডিট পাবেন',
+                    style: const TextStyle(
+                        color: Color(0xFF059669),
+                        fontWeight: FontWeight.w600)),
+              ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _trx,
+              decoration: _dec('ট্রানজেকশন আইডি', Icons.receipt_long_outlined),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _senderNumber,
+              keyboardType: TextInputType.phone,
+              decoration:
+                  _dec('যে নম্বর থেকে পাঠিয়েছেন', Icons.phone_outlined),
+            ),
+            const SizedBox(height: 14),
+            _gradientButton(
+              onPressed: _submittingRecharge ? null : _submitRecharge,
+              loading: _submittingRecharge,
+              label: 'সাবমিট করুন',
+              loadingLabel: 'পাঠানো হচ্ছে…',
+            ),
+            if (_rechargeHistory.isNotEmpty) ...[
+              const Divider(height: 28),
+              const Text('সাম্প্রতিক রিচার্জ অনুরোধ',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              for (final h in _rechargeHistory)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                '৳${bn(h['amount'])} • ${bn(h['credits'])} ক্রেডিট',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600)),
+                            Text('${h['trx_id'] ?? ''} • ${bn(h['date'] ?? '')}',
+                                style: const TextStyle(
+                                    color: Colors.grey, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text('${h['status'] ?? ''}',
+                            style: const TextStyle(
+                                color: Color(0xFFD97706),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _securityCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.lock_outline, color: Color(0xFF4338CA)),
+                SizedBox(width: 8),
+                Text('নিরাপত্তা',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text('অ্যাপ খুললেই পিন চাওয়া হয় — পিন বদলাতে চাইলে নিচের বাটন চাপুন।',
+                style: TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => showChangePinDialog(context),
+                icon: const Icon(Icons.pin_outlined, size: 19),
+                label: const Text('অ্যাপ পিন পরিবর্তন'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF4338CA),
+                  side: const BorderSide(color: Color(0xFFC7D2FE)),
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _logoBadge(double size) => Container(
@@ -744,6 +1169,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
               ],
             ),
+            const SizedBox(height: 2),
+            Text('≈ ৳${bn((_balance * smsRateTaka).round())}',
+                style: const TextStyle(color: Colors.grey, fontSize: 14)),
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
@@ -777,6 +1205,8 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 14),
           if (_loggedIn) _accountCard() else _loginCard(),
           const SizedBox(height: 14),
+          _rechargeCard(),
+          const SizedBox(height: 14),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -802,6 +1232,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+          const SizedBox(height: 14),
+          _securityCard(),
           const SizedBox(height: 14),
           const Card(
             child: Padding(

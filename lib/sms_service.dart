@@ -20,6 +20,17 @@ class LoginResult {
       LoginResult._(false, null, error);
 }
 
+/// Result of a bKash recharge-request submission.
+class RechargeResult {
+  final bool ok;
+  final String message;
+  const RechargeResult._(this.ok, this.message);
+  factory RechargeResult.success(String message) =>
+      RechargeResult._(true, message);
+  factory RechargeResult.failure(String message) =>
+      RechargeResult._(false, message);
+}
+
 /// Online part only (MF Cloud): account login, SMS balance, and sending
 /// SMS through the cloud service. Student data never leaves the phone.
 class SmsService {
@@ -258,5 +269,74 @@ class SmsService {
     }
     if (sent > 0) await fetchBalance();
     return done(sent, failed, queued, cost);
+  }
+
+  /// Submits a bKash recharge request to the cloud `recharge_requests`
+  /// table. The admin verifies the transaction manually and only then
+  /// adds the credit — this call never adds credit by itself.
+  static Future<RechargeResult> submitRecharge({
+    required String email,
+    required num amount,
+    required String trxId,
+    required String senderNumber,
+    required int credits,
+  }) async {
+    var token = await Settings.getToken();
+    if (token == null) {
+      return RechargeResult.failure('আগে MF Cloud-এ লগইন করুন');
+    }
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await http
+            .post(
+              Uri.parse('$sbUrl/rest/v1/recharge_requests'),
+              headers: {..._headers(token), 'Prefer': 'return=minimal'},
+              body: jsonEncode({
+                'email': email,
+                'amount': amount,
+                'trx_id': trxId,
+                'sender_number': senderNumber,
+                'credits_expected': credits,
+                'status': 'pending',
+              }),
+            )
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode == 401 && attempt == 0) {
+          // Access token expired: refresh once and retry once.
+          final fresh = await refreshSession();
+          if (fresh == null) break;
+          token = fresh;
+          continue;
+        }
+        if (r.statusCode == 200 || r.statusCode == 201 || r.statusCode == 204) {
+          return RechargeResult.success('অনুরোধ পাঠানো হয়েছে');
+        }
+        // PostgREST error body: {code, message, details, hint}
+        String code = '';
+        String msg = '';
+        try {
+          final m = jsonDecode(r.body);
+          if (m is Map) {
+            code = '${m['code'] ?? ''}';
+            msg = '${m['message'] ?? ''}';
+          }
+        } catch (_) {}
+        if (code == '23505') {
+          return RechargeResult.failure(
+              'এই ট্রানজেকশন আইডি দিয়ে আগেই অনুরোধ পাঠানো হয়েছে');
+        }
+        if (msg.isNotEmpty) return RechargeResult.failure(msg);
+        return RechargeResult.failure(
+            'অনুরোধ পাঠানো যায়নি — আবার চেষ্টা করুন');
+      } on SocketException {
+        return RechargeResult.failure(_noNet);
+      } on TimeoutException {
+        return RechargeResult.failure(_noNet);
+      } catch (_) {
+        return RechargeResult.failure(
+            'অনুরোধ পাঠানো যায়নি — আবার চেষ্টা করুন');
+      }
+    }
+    return RechargeResult.failure('লগইন সেশনের মেয়াদ শেষ — আবার লগইন করুন');
   }
 }

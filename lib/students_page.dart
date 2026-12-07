@@ -441,7 +441,7 @@ class _StudentsPageState extends State<StudentsPage> {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: ChoiceChip(
-        label: Text(selected ? '✓ $label' : label),
+        label: Text(label),
         selected: selected,
         onSelected: (_) => onTap(),
       ),

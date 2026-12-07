@@ -358,7 +358,7 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
               children: [
                 for (final b in _batchList)
                   FilterChip(
-                    label: Text(_batches.contains(b) ? '✓ $b' : b),
+                    label: Text(b),
                     selected: _batches.contains(b),
                     onSelected: (v) => setState(() {
                       if (v) {
