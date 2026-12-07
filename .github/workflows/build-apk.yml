@@ -1,0 +1,39 @@
+name: Build APK (debug)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffold (if android/ is missing)
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.coachingkhata --project-name coaching_sms /tmp/scaffold
+            cp -r /tmp/scaffold/android ./android
+            if [ -f /tmp/scaffold/.metadata ]; then cp /tmp/scaffold/.metadata ./.metadata; fi
+          else
+            echo "android/ already exists in repo, skipping scaffold"
+          fi
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Build debug APK
+        run: flutter build apk --debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: coaching-sms-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
