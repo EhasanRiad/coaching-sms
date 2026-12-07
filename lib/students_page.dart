@@ -38,6 +38,283 @@ Widget initialAvatar(String name, {double size = 52}) {
   );
 }
 
+InputDecoration _fieldDec(String label) => InputDecoration(
+      labelText: label,
+      filled: true,
+      fillColor: Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+    );
+
+Widget _dialogSaveButton(bool saving, String label) => saving
+    ? const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+    : Text(label);
+
+/// "নতুন ব্যাচ" dialog with loading state. Returns the new batch name.
+Future<String?> promptAddBatch(BuildContext context) async {
+  final ctrl = TextEditingController();
+  var saving = false;
+  String? err;
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('নতুন ব্যাচ'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: _fieldDec('ব্যাচের নাম'),
+            ),
+            if (err != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(err!,
+                    style: const TextStyle(color: Color(0xFFDC2626))),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: saving ? null : () => Navigator.pop(ctx),
+            child: const Text('বাতিল'),
+          ),
+          FilledButton(
+            onPressed: saving
+                ? null
+                : () async {
+                    final name = ctrl.text.trim();
+                    if (name.isEmpty) {
+                      setD(() => err = 'ব্যাচের নাম দিন');
+                      return;
+                    }
+                    setD(() => saving = true);
+                    try {
+                      await AppDb().addBatch(name);
+                      if (ctx.mounted) Navigator.pop(ctx, name);
+                    } catch (_) {
+                      setD(() {
+                        saving = false;
+                        err = 'এই নামে ব্যাচ ইতিমধ্যে আছে';
+                      });
+                    }
+                  },
+            child: _dialogSaveButton(saving, 'যোগ করুন'),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctrl.dispose();
+  return result;
+}
+
+/// Rename dialog with loading state. Returns the new name.
+Future<String?> promptRenameBatch(BuildContext context, String oldName) async {
+  final ctrl = TextEditingController(text: oldName);
+  var saving = false;
+  String? err;
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('ব্যাচের নাম বদলান'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: _fieldDec('নতুন নাম'),
+            ),
+            if (err != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(err!,
+                    style: const TextStyle(color: Color(0xFFDC2626))),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: saving ? null : () => Navigator.pop(ctx),
+            child: const Text('বাতিল'),
+          ),
+          FilledButton(
+            onPressed: saving
+                ? null
+                : () async {
+                    final name = ctrl.text.trim();
+                    if (name.isEmpty) {
+                      setD(() => err = 'নাম দিন');
+                      return;
+                    }
+                    if (name == oldName) {
+                      Navigator.pop(ctx);
+                      return;
+                    }
+                    setD(() => saving = true);
+                    try {
+                      await AppDb().renameBatch(oldName, name);
+                      if (ctx.mounted) Navigator.pop(ctx, name);
+                    } catch (_) {
+                      setD(() {
+                        saving = false;
+                        err = 'এই নামে ব্যাচ ইতিমধ্যে আছে';
+                      });
+                    }
+                  },
+            child: _dialogSaveButton(saving, 'সেভ করুন'),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctrl.dispose();
+  return result;
+}
+
+// ---------------- Batches management ----------------
+
+class BatchesPage extends StatefulWidget {
+  const BatchesPage({super.key});
+  @override
+  State<BatchesPage> createState() => _BatchesPageState();
+}
+
+class _BatchesPageState extends State<BatchesPage> {
+  List<BatchInfo> _list = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final l = await AppDb().batchCounts();
+    if (!mounted) return;
+    setState(() {
+      _list = l;
+      _loading = false;
+    });
+  }
+
+  void _snack(String m) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    }
+  }
+
+  Future<void> _delete(BatchInfo b) async {
+    if (b.studentCount > 0) {
+      _snack(
+          'এই ব্যাচে ${bn(b.studentCount)} জন ছাত্র আছে — আগে তাদের অন্য ব্যাচে সরান বা মুছুন');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('ব্যাচ মুছবেন?'),
+        content: Text('"${b.name}" ব্যাচটি মুছে ফেলা হবে।'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('বাতিল')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('মুছুন'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await AppDb().deleteBatch(b.name);
+      _snack('ব্যাচ মুছে ফেলা হয়েছে');
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('ব্যাচসমূহ')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _list.isEmpty
+              ? const Center(child: Text('কোনো ব্যাচ নেই — নতুন ব্যাচ যোগ করুন'))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
+                  itemCount: _list.length,
+                  itemBuilder: (context, i) {
+                    final b = _list[i];
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: ListTile(
+                        leading: Container(
+                          width: 46,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEDE9FE),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.layers,
+                              color: Color(0xFF4338CA)),
+                        ),
+                        title: Text(b.name,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('${bn(b.studentCount)} জন ছাত্র'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              tooltip: 'নাম বদলান',
+                              onPressed: () async {
+                                final n =
+                                    await promptRenameBatch(context, b.name);
+                                if (n != null) _load();
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline,
+                                  color: Color(0xFFDC2626)),
+                              tooltip: 'মুছুন',
+                              onPressed: () => _delete(b),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () async {
+          final n = await promptAddBatch(context);
+          if (n != null) _load();
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('নতুন ব্যাচ'),
+      ),
+    );
+  }
+}
+
+// ---------------- Students ----------------
+
 class StudentsPage extends StatefulWidget {
   const StudentsPage({super.key});
   @override
@@ -55,10 +332,28 @@ class _StudentsPageState extends State<StudentsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Text('ছাত্র',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('ছাত্র',
+                        style: TextStyle(
+                            fontSize: 28, fontWeight: FontWeight.bold)),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const BatchesPage()));
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.layers, size: 20),
+                    label: const Text('ব্যাচসমূহ'),
+                  ),
+                ],
+              ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -80,7 +375,7 @@ class _StudentsPageState extends State<StudentsPage> {
             FutureBuilder<List<String>>(
               future: AppDb().batches(),
               builder: (context, snap) {
-                final batches = snap.data ?? defaultBatches;
+                final batches = snap.data ?? const <String>[];
                 return SizedBox(
                   height: 42,
                   child: ListView(
@@ -162,29 +457,56 @@ class AddStudentPage extends StatefulWidget {
 
 class _AddStudentPageState extends State<AddStudentPage> {
   final _name = TextEditingController();
-  final _roll = TextEditingController();
   final _phone = TextEditingController();
   final _subject = TextEditingController();
+  List<String> _batches = [];
   String? _batch;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBatches();
+  }
+
+  Future<void> _loadBatches([String? select]) async {
+    final b = await AppDb().batches();
+    if (!mounted) return;
+    setState(() {
+      _batches = b;
+      if (select != null) {
+        _batch = select;
+      } else {
+        _batch ??= b.isNotEmpty ? b.first : null;
+      }
+    });
+  }
 
   @override
   void dispose() {
     _name.dispose();
-    _roll.dispose();
     _phone.dispose();
     _subject.dispose();
     super.dispose();
   }
 
-  InputDecoration _dec(String label) => InputDecoration(
-        labelText: label,
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-      );
+  Future<void> _save() async {
+    if (_name.text.trim().isEmpty ||
+        _phone.text.trim().isEmpty ||
+        _batch == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('নাম, ব্যাচ ও অভিভাবকের মোবাইল আবশ্যক')));
+      return;
+    }
+    setState(() => _saving = true);
+    await AppDb().addStudent(Student(
+      name: _name.text.trim(),
+      batch: _batch!,
+      guardianPhone: _phone.text.trim(),
+      subject: _subject.text.trim(),
+    ));
+    if (mounted) Navigator.pop(context, true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -193,59 +515,61 @@ class _AddStudentPageState extends State<AddStudentPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(controller: _name, decoration: _dec('নাম *')),
+          TextField(controller: _name, decoration: _fieldDec('নাম *')),
           const SizedBox(height: 12),
-          FutureBuilder<List<String>>(
-            future: AppDb().batches(),
-            builder: (context, snap) {
-              final batches = snap.data ?? defaultBatches;
-              _batch ??= batches.isNotEmpty ? batches.first : null;
-              return DropdownButtonFormField<String>(
-                value: _batch,
-                decoration: _dec('ব্যাচ *'),
-                items: [
-                  for (final b in batches)
-                    DropdownMenuItem(value: b, child: Text(b))
-                ],
-                onChanged: (v) => setState(() => _batch = v),
-              );
+          DropdownButtonFormField<String>(
+            value: _batch,
+            decoration: _fieldDec('ব্যাচ *'),
+            items: [
+              for (final b in _batches)
+                DropdownMenuItem(value: b, child: Text(b)),
+              const DropdownMenuItem(
+                value: '__add__',
+                child: Text('+ নতুন ব্যাচ',
+                    style: TextStyle(
+                        color: Color(0xFF4338CA),
+                        fontWeight: FontWeight.bold)),
+              ),
+            ],
+            onChanged: (v) async {
+              if (v == '__add__') {
+                final name = await promptAddBatch(context);
+                if (name != null) _loadBatches(name);
+              } else {
+                setState(() => _batch = v);
+              }
             },
           ),
-          const SizedBox(height: 12),
-          TextField(controller: _roll, decoration: _dec('রোল')),
           const SizedBox(height: 12),
           TextField(
             controller: _phone,
             keyboardType: TextInputType.phone,
-            decoration: _dec('অভিভাবকের মোবাইল *'),
+            decoration: _fieldDec('অভিভাবকের মোবাইল *'),
           ),
           const SizedBox(height: 12),
-          TextField(controller: _subject, decoration: _dec('বিষয় (যদি থাকে)')),
+          TextField(controller: _subject, decoration: _fieldDec('বিষয় (যদি থাকে)')),
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: () async {
-              if (_name.text.trim().isEmpty ||
-                  _phone.text.trim().isEmpty ||
-                  _batch == null) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('নাম, ব্যাচ ও অভিভাবকের মোবাইল আবশ্যক')));
-                return;
-              }
-              await AppDb().addStudent(Student(
-                name: _name.text.trim(),
-                batch: _batch!,
-                roll: _roll.text.trim(),
-                guardianPhone: _phone.text.trim(),
-                subject: _subject.text.trim(),
-              ));
-              if (context.mounted) Navigator.pop(context, true);
-            },
+            onPressed: _saving ? null : _save,
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16)),
             ),
-            child: const Text('সেভ করুন', style: TextStyle(fontSize: 16)),
+            child: _saving
+                ? const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2.5)),
+                      SizedBox(width: 10),
+                      Text('সেভ হচ্ছে…', style: TextStyle(fontSize: 16)),
+                    ],
+                  )
+                : const Text('সেভ করুন', style: TextStyle(fontSize: 16)),
           ),
         ],
       ),

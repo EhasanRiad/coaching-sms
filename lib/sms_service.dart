@@ -5,8 +5,8 @@ import 'config.dart';
 import 'db.dart';
 import 'util.dart';
 
-/// Online part only: Supabase login, SMS balance, and sending via the
-/// `send-sms` Edge Function. Student data never leaves the phone.
+/// Online part only (MF Cloud): account login, SMS balance, and sending
+/// SMS through the cloud service. Student data never leaves the phone.
 class SmsService {
   static Map<String, String> _headers(String? token) => {
         'apikey': sbKey,
@@ -35,6 +35,12 @@ class SmsService {
     }
   }
 
+  static Future<void> logout() async {
+    final p = await SharedPreferences.getInstance();
+    await p.remove('sb_token');
+    await p.remove('sb_email');
+  }
+
   static Future<int?> fetchBalance() async {
     final token = await Settings.getToken();
     if (token == null) return null;
@@ -54,8 +60,9 @@ class SmsService {
     }
   }
 
-  /// Sends messages in chunks of 50. Returns decoded JSON or null on network failure.
-  static Future<Map<String, dynamic>?> _sendChunk(
+  /// Sends one chunk (max 50). Returns decoded JSON, or a map with 'error'.
+  /// Throws only on network-level failure.
+  static Future<Map<String, dynamic>> _sendChunk(
       String token, List<Map<String, String>> msgs) async {
     final r = await http
         .post(
@@ -68,56 +75,76 @@ class SmsService {
       final decoded = jsonDecode(r.body);
       if (decoded is Map<String, dynamic>) return decoded;
     } catch (_) {}
-    return {'error': 'সার্ভার থেকে উত্তর পাওয়া যায়নি (${r.statusCode})'};
+    return {'error': 'সার্ভার থেকে সঠিক উত্তর পাওয়া যায়নি (${r.statusCode})'};
   }
 
   /// Writes one sms_log row per message (pending), then tries to send.
-  /// Returns a short Bengali summary. No login / offline -> rows stay 'pending'.
-  static Future<String> sendOrQueue(List<Map<String, String>> messages) async {
+  /// No login / no internet -> rows stay 'pending' and the result says so.
+  static Future<SmsSendResult> sendOrQueue(
+      List<Map<String, String>> messages) async {
     final db = AppDb();
     final ids = <int>[];
+    final segs = <int>[];
     final now = DateTime.now().toIso8601String().substring(0, 19);
     for (final m in messages) {
       final text = m['text'] ?? '';
+      final sg = smsSegments(text);
+      segs.add(sg);
       ids.add(await db.addSmsLog(SmsLogEntry(
         toNumber: m['to'] ?? '',
         studentName: m['name'] ?? '',
         body: text,
-        segments: smsSegments(text),
+        segments: sg,
         status: 'pending',
         createdAt: now,
       )));
     }
+
+    Future<SmsSendResult> done(int sent, int failed, int queued, int cost) async {
+      return SmsSendResult(
+        sent: sent,
+        failed: failed,
+        queued: queued,
+        cost: cost,
+        balance: await Settings.getCachedBalance(),
+      );
+    }
+
     final token = await Settings.getToken();
     if (token == null) {
-      return '${bn(messages.length)}টি SMS অপেক্ষমাণ রাখা হয়েছে — আগে "আরও" ট্যাব থেকে Supabase-এ লগইন করুন';
+      return done(0, 0, messages.length, 0);
     }
-    var sent = 0, failed = 0;
-    try {
-      for (var i = 0; i < messages.length; i += 50) {
-        final end = i + 50 > messages.length ? messages.length : i + 50;
-        final chunk = messages.sublist(i, end);
-        final res = await _sendChunk(token, chunk);
-        if (res == null) throw Exception('network');
-        if (res['error'] != null) {
-          for (var k = i; k < end; k++) {
-            await db.setSmsLogStatus(ids[k], 'failed');
-            failed++;
-          }
-          return 'পাঠানো যায়নি: ${res['error']}';
-        }
-        final s = (res['sent'] as num?)?.toInt() ?? 0;
-        final f = (res['failed'] as num?)?.toInt() ?? (chunk.length - s);
-        for (var k = 0; k < chunk.length; k++) {
-          await db.setSmsLogStatus(ids[i + k], k < s ? 'sent' : 'failed');
-        }
-        sent += s;
-        failed += f;
+
+    var sent = 0, failed = 0, queued = 0, cost = 0;
+    for (var i = 0; i < messages.length; i += 50) {
+      final end = i + 50 > messages.length ? messages.length : i + 50;
+      final chunk = messages.sublist(i, end);
+      Map<String, dynamic> res;
+      try {
+        res = await _sendChunk(token, chunk);
+      } catch (_) {
+        // Network failure: this chunk and the rest stay pending.
+        queued += messages.length - i;
+        break;
       }
-    } catch (_) {
-      return '${bn(messages.length)}টি SMS অপেক্ষমাণ রাখা হয়েছে — ইন্টারনেট সংযোগ পাওয়া যায়নি';
+      if (res['error'] != null) {
+        // Server rejected: mark this chunk and everything after it failed.
+        for (var k = i; k < messages.length; k++) {
+          await db.setSmsLogStatus(ids[k], 'failed');
+          failed++;
+        }
+        break;
+      }
+      final s = (res['sent'] as num?)?.toInt() ?? 0;
+      final f = (res['failed'] as num?)?.toInt() ?? (chunk.length - s);
+      for (var k = 0; k < chunk.length; k++) {
+        await db.setSmsLogStatus(ids[i + k], k < s ? 'sent' : 'failed');
+        if (k < s) cost += segs[i + k];
+      }
+      sent += s;
+      failed += f;
     }
-    await fetchBalance();
-    return '${bn(sent)}টি SMS পাঠানো হয়েছে${failed > 0 ? ', ${bn(failed)}টি ব্যর্থ' : ''}';
+    if (sent > 0) await fetchBalance();
+    return done(sent, failed, queued, cost);
   }
 }

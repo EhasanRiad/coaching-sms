@@ -1,57 +1,75 @@
-# কোচিং খাতা SMS — Flutter অ্যাপ
+# MF English Academy — Flutter অ্যাপ (v2)
 
-স্ক্রিনশটের ডিজাইন অনুযায়ী বানানো অফলাইন-ফার্স্ট Android অ্যাপ: ড্যাশবোর্ড, ছাত্র, হাজিরা, SMS, আরও — ৫ ট্যাব, বাংলা UI, বাংলা সংখ্যা।
+অফলাইন-ফার্স্ট Android অ্যাপ: ড্যাশবোর্ড, ছাত্র, হাজিরা, SMS, সেটিংস — ৫ ট্যাব, সম্পূর্ণ বাংলা UI, বাংলা সংখ্যা, বান্ডল করা **Hind Siliguri** ফন্ট আর প্রতিষ্ঠানের নিজের লোগো।
+
+## v2-তে যা নতুন
+
+- অ্যাপের নাম এখন **MF English Academy** — ফোনের আইকনের নিচে ও অ্যাপের ভেতরে সর্বত্র; লঞ্চার আইকন প্রতিষ্ঠানের লোগো থেকে বানানো
+- পুরো অ্যাপে **Hind Siliguri** ফন্ট (zip-এর সঙ্গে দেওয়া, OFL লাইসেন্স — `assets/fonts/OFL.txt`)
+- **ব্যাচ ম্যানেজমেন্ট**: ছাত্র পেজে "ব্যাচসমূহ" — নতুন ব্যাচ যোগ, নাম বদল, মুছে ফেলা (ছাত্র থাকলে মোছা যাবে না)। নতুন ছাত্রের ফর্ম থেকেও সরাসরি ব্যাচ যোগ করা যায়
+- ছাত্রের **রোল সিস্টেম বাদ** — আর কোথাও রোল নেই
+- নিচের শেষ ট্যাব এখন **সেটিংস** (আগের "আরও")
+- সেটিংসে সুন্দর **MF Cloud লগইন কার্ড** — লগিন হয়ে গেলে কার্ড বদলে অ্যাকাউন্ট কার্ড হয়: "সংযুক্ত আছে" চিপ, ইমেইল, SMS ব্যালেন্স + রিফ্রেশ, লগআউট
+- সব বড় বাটনে **লোডিং অ্যানিমেশন**; SMS পাঠানো শেষে সুন্দর **রেজাল্ট পপ-আপ** (সফল/ব্যর্থ/খরচ/ব্যালেন্স)
+- **APK সাইজ ২০MB-র নিচে** (নিচে দেখুন)
 
 ## কীভাবে বিল্ড করবেন (GitHub Actions)
 
-1. এই ফোল্ডারের সব ফাইল একটা নতুন GitHub রিপোতে push করুন (ফোল্ডারের ভেতরের ফাইলগুলো রিপোর রুটে থাকবে: `pubspec.yaml`, `lib/`, `.github/`, `supabase/`)
-2. রিপোর **Actions** ট্যাবে যান → `Build APK (debug)` workflow নিজে থেকেই চলবে (push হলেই)। ম্যানুয়ালি চালাতে: Actions → Build APK (debug) → **Run workflow**
-3. বিল্ড শেষ হলে ওই রানের নিচে **Artifacts** থেকে `coaching-sms-debug-apk` ডাউনলোড করুন
+1. এই ফোল্ডারের সব ফাইল GitHub রিপোতে push করুন (ফোল্ডারের ভেতরের ফাইলগুলো রিপোর রুটে থাকবে: `pubspec.yaml`, `lib/`, `assets/`, `android_overlay/`, `.github/`, `supabase/`)
+2. রিপোর **Actions** ট্যাবে যান → `Build APK (release)` workflow push হলেই চলবে। ম্যানুয়ালি চালাতে: Actions → Build APK (release) → **Run workflow**
+3. বিল্ড শেষ হলে ওই রানের নিচে **Artifacts** থেকে `coaching-sms-release-apk` ডাউনলোড করুন
 4. ফোনে APK-টা ইনস্টল করুন (প্রথমবার "unknown source" অনুমতি লাগতে পারে)
 
-> এই প্রজেক্টে `android/` ফোল্ডার রাখা হয়নি — Actions-এর ভেতর `flutter create` দিয়ে scaffold বানিয়ে শুধু `android/` কপি করা হয়, তারপর `flutter build apk --debug` চলে। আপনার `lib/` আর `pubspec.yaml` অপরিবর্তিত থাকে।
+> এই প্রজেক্টে `android/` ফোল্ডার রাখা হয়নি — Actions-এর ভেতর `flutter create` দিয়ে scaffold বানিয়ে শুধু `android/` কপি করা হয়, তারপর workflow নিজে অ্যাপের নাম "MF English Academy" বসায় আর `android_overlay/`-এর লোগো-আইকনগুলো কপি করে। আপনার `lib/` আর `pubspec.yaml` অপরিবর্তিত থাকে।
+
+## APK সাইজ কেন এখন ছোট
+
+v1 ছিল **debug বিল্ড** — সব CPU আর্কিটেকচার (ABI) একসঙ্গে + debug engine থাকায় APK ৫০MB+ হয়ে যেত। v2 **release বিল্ড, শুধু arm64** (`--target-platform android-arm64` — আজকালের প্রায় সব ফোনই arm64), তাই সাইজ আসে আনুমানিক **১৫–১৮MB**।
 
 ## আর্কিটেকচার
 
 | অংশ | কোথায় থাকে |
 |---|---|
 | ছাত্র, ব্যাচ, হাজিরা, SMS লগ | **শুধু ফোনে** — SQLite (sqflite), কোনো সার্ভার কপি নেই |
-| প্রতিষ্ঠানের নাম, সেন্ডার আইডি, টেমপ্লেট, ক্যাশ করা ব্যালেন্স | ফোনে — SharedPreferences |
-| SMS ক্রেডিট ব্যালেন্স | **অনলাইন** — Supabase `sms_wallet` (শুধু পড়া হয়) |
-| SMS পাঠানো | **অনলাইন** — Supabase Edge Function `send-sms` → Automas API |
+| প্রতিষ্ঠানের নাম, টেমপ্লেট, ক্যাশ করা ব্যালেন্স | ফোনে — SharedPreferences |
+| SMS ক্রেডিট ব্যালেন্স | **অনলাইন** — MF Cloud অ্যাকাউন্ট (শুধু পড়া হয়) |
+| SMS পাঠানো | **অনলাইন** — MF Cloud সার্ভিস হয়ে SMS গেটওয়ে |
 
 - প্রথমবার অ্যাপ খুললে ডেমো ডাটা (১২ জন ছাত্র, ৪টা ব্যাচ) নিজে নিজে বসে যাবে, যাতে ডিজাইনটা সঙ্গে সঙ্গে দেখা যায়। ছাত্র টেবিল খালি থাকলেই শুধু সিড হয়।
 - লগইন না থাকলে বা ইন্টারনেট না থাকলে SMS "অপেক্ষমাণ" (pending) হিসেবে লগে থেকে যায় — ডাটা হারায় না।
 - পাঠানো হয় ৫০টা করে chunk-এ; সফল হলে ব্যালেন্স অটো রিফ্রেশ হয়।
+- অনুপস্থিতির SMS টেমপ্লেটে `{name}` ও `{date}` ব্যবহার করা যায়।
 
-## Supabase সেটআপ (একবারই)
+## সেটিংস ও লগইন
 
-`supabase/README.md` দেখুন — সারমর্ম: `supabase/send-sms.ts` কোডটা Edge Function হিসেবে `send-sms` নামে deploy করুন (Verify JWT বন্ধ), Secrets-এ Automas-এর `SMS_API_KEY` ও `SMS_SENDER_ID` দিন।
+- **সেটিংস** ট্যাবে MF Cloud লগইন কার্ডে ইমেইল/পাসওয়ার্ড দিয়ে লগইন করুন — ব্যালেন্স সঙ্গে সঙ্গে দেখা যাবে
+- লগইনের পর কার্ডটি অ্যাকাউন্ট কার্ড হয়ে যায়: সংযুক্ত অবস্থা, আপনার ইমেইল, ব্যালেন্স + রিফ্রেশ বাটন, লগআউট
+- প্রতিষ্ঠানের নামও সেটিংস থেকে বদলানো যায় — ড্যাশবোর্ডে সেটাই দেখায়
 
 ## অ্যাডমিন কীভাবে SMS ক্রেডিট যোগ করবেন
 
-অ্যাপ থেকে ক্রেডিট যোগ করা যায় না। প্ল্যাটফর্ম অ্যাডমিন প্যানেল (`admin.html`) থেকে কোচিংয়ের ক্রেডিট বাড়ান, অথবা Supabase-এ `sms_adjust(cid, delta)` RPC দিয়ে। অ্যাপের "আরও" ট্যাব থেকে Supabase অ্যাকাউন্টে লগইন করে "ব্যালেন্স রিফ্রেশ" চাপলেই নতুন ব্যালেন্স দেখা যাবে।
+অ্যাপ থেকে ক্রেডিট যোগ করা যায় না। অ্যাডমিন পেছনের ক্লাউড প্যানেল থেকে অ্যাকাউন্টের ক্রেডিট বাড়িয়ে দেবেন; এরপর অ্যাপের সেটিংসে ব্যালেন্স রিফ্রেশ চাপলেই নতুন ব্যালেন্স দেখা যাবে। বিস্তারিত: `supabase/README.md`।
 
 ## টেস্ট চেকলিস্ট
 
-- [ ] অ্যাপ খুললেই ড্যাশবোর্ডে ডেমো ছাত্র/ব্যালেন্স (১,২৪০) দেখা যাচ্ছে
-- [ ] ছাত্র ট্যাবে সার্চ ও ব্যাচ ফিল্টার কাজ করছে, নতুন ছাত্র যোগ করা যাচ্ছে
-- [ ] হাজিরায় ৩-স্টেট টগল, "সবাই উপস্থিত", তারিখ বদল কাজ করছে; সেভ করলে আবার খুললে সেভ করা হাজিরা দেখাচ্ছে (অফলাইন পারসিস্টেন্স)
-- [ ] SMS পেজে টেমপ্লেট এডিট সেভ হচ্ছে
-- [ ] নতুন SMS-এ প্রাপক সংখ্যা, অক্ষর/SMS সেগমেন্ট ও মোট খরচ ঠিক হিসাব হচ্ছে (বাংলা ৭০ অক্ষর = ১ SMS)
-- [ ] "আরও" ট্যাব থেকে Supabase লগইন ও ব্যালেন্স রিফ্রেশ কাজ করছে
-- [ ] লগইনের পর নিজের নম্বরে ১টা টেস্ট SMS গেছে, লগে "পাঠানো হয়েছে" দেখাচ্ছে
+- [ ] ফোনে অ্যাপের নাম "MF English Academy" ও লোগো আইকন দেখা যাচ্ছে
+- [ ] পুরো অ্যাপে Hind Siliguri ফন্টে লেখা দেখা যাচ্ছে
+- [ ] অ্যাপ খুললেই ড্যাশবোর্ডে লোগোসহ প্রতিষ্ঠানের নাম, ডেমো ছাত্র/ব্যালেন্স (১,২৪০) দেখা যাচ্ছে
+- [ ] ছাত্র ট্যাবে সার্চ ও ব্যাচ ফিল্টার কাজ করছে; "ব্যাচসমূহ" থেকে ব্যাচ যোগ/নাম বদল/মোছা যাচ্ছে; ছাত্রের ফর্মে রোল নেই
+- [ ] হাজিরায় ৩-স্টেট টগল, "সবাই উপস্থিত", তারিখ বদল কাজ করছে; সেভে লোডিং দেখাচ্ছে; অনুপস্থিত SMS চালু থাকলে শেষে রেজাল্ট পপ-আপ আসছে
+- [ ] SMS পেজে টেমপ্লেট এডিট সেভ হচ্ছে; টেমপ্লেটে শুধু {name} ও {date}
+- [ ] নতুন SMS পাঠানোর সময় বাটনে "পাঠানো হচ্ছে…" লোডিং, শেষে সফল/ব্যর্থ/খরচ/ব্যালেন্সসহ পপ-আপ
+- [ ] সেটিংসে MF Cloud লগইন কাজ করছে; লগইনের পর অ্যাকাউন্ট কার্ড (সংযুক্ত আছে + ব্যালেন্স + লগআউট) দেখাচ্ছে
+- [ ] ডাউনলোড করা APK-র সাইজ ২০MB-র কম
 - [ ] ইন্টারনেট বন্ধ করে SMS পাঠালে "অপেক্ষমাণ" দেখাচ্ছে, অ্যাপ ক্র্যাশ করছে না
 
 ## পরের ধাপ
 
-- রিলিজ বিল্ড: keystore বানিয়ে `flutter build apk --release` + সাইনিং সেটআপ
-- অ্যাপ আইকন: 1024×1024 লোগো থাকলে `flutter_launcher_icons` দিয়ে বসানো যাবে
+- নিজের keystore দিয়ে সাইন করা release (Play Store-এর জন্য)
 - Pending SMS অটো-রিট্রাই (ইন্টারনেট ফিরলে নিজে নিজে পাঠানো)
 
 ---
 
 ## English summary
 
-Flutter (Material 3) Android app. All student/batch/attendance/SMS-log data is stored locally with sqflite; the only online parts are Supabase auth, the `sms_wallet` balance read, and the `send-sms` Edge Function (Automas gateway). The GitHub Actions workflow generates the Android scaffold on the runner, builds a debug APK, and uploads it as the `coaching-sms-debug-apk` artifact. Not compiled locally — CI is the verification.
-"# coaching-sms" 
+Flutter (Material 3) Android app branded "MF English Academy" with the bundled Hind Siliguri font (OFL) and the academy logo as launcher icon. All student/batch/attendance/SMS-log data is stored locally with sqflite (DB v2: batches table, no student roll); the only online parts are the MF Cloud account login, SMS balance read, and SMS sending. The GitHub Actions workflow generates the Android scaffold on the runner, sets the app label and launcher icons, then builds a single-ABI (arm64) release APK (~15–18MB) uploaded as the `coaching-sms-release-apk` artifact. Not compiled locally — CI is the verification.

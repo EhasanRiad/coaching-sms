@@ -1,4 +1,4 @@
-name: Build APK (debug)
+name: Build APK (release)
 
 on:
   workflow_dispatch:
@@ -26,14 +26,28 @@ jobs:
             echo "android/ already exists in repo, skipping scaffold"
           fi
 
+      - name: Set app name + launcher icons
+        run: |
+          # App label shown on the phone: MF English Academy
+          sed -i 's/android:label="[^"]*"/android:label="MF English Academy"/' android/app/src/main/AndroidManifest.xml
+          grep -o 'android:label="[^"]*"' android/app/src/main/AndroidManifest.xml
+          # Prepared launcher icons (generated from the academy logo)
+          mkdir -p android/app/src/main/res
+          cp -r android_overlay/res/* android/app/src/main/res/
+          ls android/app/src/main/res/
+
       - name: Get packages
         run: flutter pub get
 
-      - name: Build debug APK
-        run: flutter build apk --debug
+      # Release build for a single ABI (arm64 — virtually all modern phones).
+      # The fresh scaffold signs release builds with the debug key by default,
+      # so the APK stays installable. Expected size: ~15-18MB
+      # (v1 debug builds bundled every ABI + the debug engine and were 50MB+).
+      - name: Build release APK (arm64)
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: coaching-sms-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: coaching-sms-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk

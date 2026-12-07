@@ -21,15 +21,22 @@ class CoachingSmsApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'কোচিং খাতা SMS',
+      title: 'MF English Academy',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
+        fontFamily: 'HindSiliguri',
         scaffoldBackgroundColor: kBg,
         colorScheme: ColorScheme.fromSeed(seedColor: kIndigo),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: kBg,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
         cardTheme: CardThemeData(
           color: Colors.white,
-          elevation: 0,
+          elevation: 1,
+          shadowColor: const Color(0x14000000),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         ),
@@ -62,7 +69,7 @@ class _HomeShellState extends State<HomeShell> {
       const StudentsPage(),
       const AttendancePage(),
       const SmsHomePage(),
-      const MorePage(),
+      const SettingsPage(),
     ];
     return Scaffold(
       body: pages[_tab],
@@ -76,7 +83,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
               icon: Icon(Icons.assignment_turned_in), label: 'হাজিরা'),
           NavigationDestination(icon: Icon(Icons.sms), label: 'SMS'),
-          NavigationDestination(icon: Icon(Icons.apps), label: 'আরও'),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'সেটিংস'),
         ],
       ),
     );
@@ -112,17 +119,19 @@ class DashboardPage extends StatelessWidget {
                     width: 52,
                     height: 52,
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                          colors: [Color(0xFF0F766E), Color(0xFF10B981)]),
+                      color: Colors.white,
                       borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.07),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      d.institute.trim().isEmpty ? 'ক' : String.fromCharCode(d.institute.trim().runes.first),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset('assets/logo.png', fit: BoxFit.cover),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -398,22 +407,25 @@ class _DashData {
   }
 }
 
-// ---------------- More / Settings ----------------
+// ---------------- Settings ----------------
 
-class MorePage extends StatefulWidget {
-  const MorePage({super.key});
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
   @override
-  State<MorePage> createState() => _MorePageState();
+  State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _MorePageState extends State<MorePage> {
+class _SettingsPageState extends State<SettingsPage> {
   final _institute = TextEditingController();
-  final _sender = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   int _balance = 0;
   bool _loggedIn = false;
-  bool _busy = false;
+  String _savedEmail = '';
+  bool _loggingIn = false;
+  bool _refreshing = false;
+  bool _savingProfile = false;
+  String? _loginError;
 
   @override
   void initState() {
@@ -423,29 +435,30 @@ class _MorePageState extends State<MorePage> {
 
   Future<void> _load() async {
     _institute.text = await Settings.getInstitute();
-    _sender.text = await Settings.getSenderId();
     final bal = await Settings.getCachedBalance();
     final token = await Settings.getToken();
+    final email = await Settings.getEmail();
     if (!mounted) return;
     setState(() {
       _balance = bal;
       _loggedIn = token != null;
+      _savedEmail = email;
     });
   }
 
   @override
   void dispose() {
     _institute.dispose();
-    _sender.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
   }
 
-  InputDecoration _dec(String label) => InputDecoration(
+  InputDecoration _dec(String label, IconData icon) => InputDecoration(
         labelText: label,
+        prefixIcon: Icon(icon),
         filled: true,
-        fillColor: Colors.white,
+        fillColor: const Color(0xFFF7F7FB),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
@@ -458,14 +471,311 @@ class _MorePageState extends State<MorePage> {
     }
   }
 
+  Future<void> _saveProfile() async {
+    setState(() => _savingProfile = true);
+    await Settings.save('institute', _institute.text.trim());
+    if (!mounted) return;
+    setState(() => _savingProfile = false);
+    _snack('সেভ হয়েছে');
+  }
+
+  Future<void> _login() async {
+    final email = _email.text.trim();
+    if (email.isEmpty || _password.text.isEmpty) {
+      setState(() => _loginError = 'ইমেইল ও পাসওয়ার্ড দুটোই দিন');
+      return;
+    }
+    setState(() {
+      _loggingIn = true;
+      _loginError = null;
+    });
+    final token = await SmsService.login(email, _password.text);
+    int? bal;
+    if (token != null) bal = await SmsService.fetchBalance();
+    if (!mounted) return;
+    setState(() {
+      _loggingIn = false;
+      if (token != null) {
+        _loggedIn = true;
+        _savedEmail = email;
+        _password.clear();
+        if (bal != null) _balance = bal;
+      } else {
+        _loginError = 'লগইন ব্যর্থ হয়েছে — ইমেইল/পাসওয়ার্ড বা ইন্টারনেট সংযোগ দেখুন';
+      }
+    });
+    if (token != null) _snack('লগইন হয়েছে');
+  }
+
+  Future<void> _refreshBalance() async {
+    setState(() => _refreshing = true);
+    final bal = await SmsService.fetchBalance();
+    if (!mounted) return;
+    setState(() {
+      _refreshing = false;
+      if (bal != null) _balance = bal;
+    });
+    _snack(bal != null ? 'ব্যালেন্স আপডেট হয়েছে' : 'ব্যালেন্স আনা যায়নি — ইন্টারনেট দেখুন');
+  }
+
+  Future<void> _logout() async {
+    await SmsService.logout();
+    if (!mounted) return;
+    setState(() {
+      _loggedIn = false;
+      _savedEmail = '';
+      _loginError = null;
+    });
+    _snack('লগআউট হয়েছে');
+  }
+
+  Widget _logoBadge(double size) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(size * 0.3),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(size * 0.3),
+          child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+        ),
+      );
+
+  Widget _gradientButton({
+    required VoidCallback? onPressed,
+    required bool loading,
+    required String label,
+    required String loadingLabel,
+  }) {
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF3730A3), Color(0xFF6366F1)],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          shadowColor: Colors.transparent,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        child: loading
+            ? Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2.5)),
+                  const SizedBox(width: 10),
+                  Text(loadingLabel,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600)),
+                ],
+              )
+            : Text(label,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _loginCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+        child: Column(
+          children: [
+            _logoBadge(76),
+            const SizedBox(height: 14),
+            const Text('MF Cloud-এ লগইন করুন',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text('SMS ব্যালেন্স দেখতে ও SMS পাঠাতে লগইন করুন',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey)),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              decoration: _dec('ইমেইল', Icons.mail_outline),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              decoration: _dec('পাসওয়ার্ড', Icons.lock_outline),
+            ),
+            if (_loginError != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline,
+                        color: Color(0xFFDC2626), size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(_loginError!,
+                          style: const TextStyle(color: Color(0xFF991B1B))),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            _gradientButton(
+              onPressed: _loggingIn ? null : _login,
+              loading: _loggingIn,
+              label: 'লগইন করুন',
+              loadingLabel: 'লগইন হচ্ছে…',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _accountCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _logoBadge(52),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text('MF Cloud অ্যাকাউন্ট',
+                      style:
+                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD1FAE5),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check_circle,
+                          size: 15, color: Color(0xFF059669)),
+                      SizedBox(width: 4),
+                      Text('সংযুক্ত আছে',
+                          style: TextStyle(
+                              color: Color(0xFF059669),
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Icon(Icons.mail_outline, size: 18, color: Colors.grey),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(_savedEmail,
+                      style: const TextStyle(fontSize: 15)),
+                ),
+              ],
+            ),
+            const Divider(height: 28),
+            Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('SMS ব্যালেন্স',
+                          style: TextStyle(color: Colors.grey, fontSize: 13)),
+                      SizedBox(height: 2),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Text('${bn(_balance)} ক্রেডিট',
+                    style: const TextStyle(
+                        fontSize: 24, fontWeight: FontWeight.bold)),
+                const Spacer(),
+                _refreshing
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5))
+                    : IconButton(
+                        onPressed: _refreshBalance,
+                        icon: const Icon(Icons.refresh,
+                            color: Color(0xFF4338CA)),
+                        tooltip: 'ব্যালেন্স রিফ্রেশ',
+                      ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _logout,
+                icon: const Icon(Icons.logout, size: 19),
+                label: const Text('লগআউট'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  side: const BorderSide(color: Color(0xFFFECACA)),
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
-          const Text('আরও',
+          const Text('সেটিংস',
               style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 14),
+          if (_loggedIn) _accountCard() else _loginCard(),
           const SizedBox(height: 14),
           Card(
             child: Padding(
@@ -474,100 +784,20 @@ class _MorePageState extends State<MorePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('প্রতিষ্ঠান',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 12),
-                  TextField(controller: _institute, decoration: _dec('প্রতিষ্ঠানের নাম')),
-                  const SizedBox(height: 12),
-                  TextField(controller: _sender, decoration: _dec('সেন্ডার আইডি')),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () async {
-                      await Settings.save('institute', _institute.text.trim());
-                      await Settings.save('sender_id', _sender.text.trim());
-                      _snack('সেভ হয়েছে');
-                    },
-                    child: const Text('সেভ করুন'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('SMS ক্রেডিট (Supabase লগইন)',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Text('ব্যালেন্স: ${bn(_balance)} SMS',
-                      style: const TextStyle(fontSize: 15)),
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: _email,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: _dec('ইমেইল'),
+                    controller: _institute,
+                    decoration: _dec('প্রতিষ্ঠানের নাম', Icons.school_outlined),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _password,
-                    obscureText: true,
-                    decoration: _dec('পাসওয়ার্ড'),
+                  _gradientButton(
+                    onPressed: _savingProfile ? null : _saveProfile,
+                    loading: _savingProfile,
+                    label: 'সেভ করুন',
+                    loadingLabel: 'সেভ হচ্ছে…',
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : () async {
-                                  setState(() => _busy = true);
-                                  final token = await SmsService.login(
-                                      _email.text.trim(), _password.text);
-                                  final bal = token != null
-                                      ? await SmsService.fetchBalance()
-                                      : null;
-                                  if (!mounted) return;
-                                  setState(() {
-                                    _busy = false;
-                                    _loggedIn = token != null;
-                                    if (bal != null) _balance = bal;
-                                  });
-                                  _snack(token != null
-                                      ? 'লগইন হয়েছে'
-                                      : 'লগইন ব্যর্থ — ইমেইল/পাসওয়ার্ড বা ইন্টারনেট দেখুন');
-                                },
-                          child: Text(_busy ? 'অপেক্ষা করুন…' : 'লগইন'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () async {
-                            final bal = await SmsService.fetchBalance();
-                            if (bal != null) {
-                              setState(() => _balance = bal);
-                              _snack('ব্যালেন্স আপডেট হয়েছে');
-                            } else {
-                              _snack(_loggedIn
-                                  ? 'ব্যালেন্স আনা যায়নি — ইন্টারনেট দেখুন'
-                                  : 'আগে লগইন করুন');
-                            }
-                          },
-                          child: const Text('ব্যালেন্স রিফ্রেশ'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_loggedIn)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text('✓ Supabase-এ লগইন করা আছে',
-                          style: TextStyle(color: Color(0xFF059669))),
-                    ),
                 ],
               ),
             ),
@@ -580,12 +810,13 @@ class _MorePageState extends State<MorePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('কীভাবে কাজ করে',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   SizedBox(height: 8),
                   Text(
                       'ছাত্র, ব্যাচ, হাজিরা ও SMS লগ — সব ডাটা শুধু এই ফোনেই থাকে (অফলাইন)। '
                       'শুধু SMS পাঠানো ও ক্রেডিট ব্যালেন্সের জন্য ইন্টারনেট লাগে। '
-                      'ক্রেডিট শেষ হলে প্ল্যাটফর্ম অ্যাডমিন sms_wallet-এ ক্রেডিট যোগ করবেন।'),
+                      'ক্রেডিট শেষ হলে অ্যাডমিন আপনার MF Cloud অ্যাকাউন্টে নতুন ক্রেডিট যোগ করে দেবেন।'),
                 ],
               ),
             ),

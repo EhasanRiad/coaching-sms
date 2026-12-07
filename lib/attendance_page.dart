@@ -55,7 +55,7 @@ class _AttendancePageState extends State<AttendancePage> {
   Future<void> _save() async {
     setState(() => _saving = true);
     await AppDb().saveAttendance(_date, _status);
-    String msg = 'হাজিরা সেভ হয়েছে';
+    SmsSendResult? result;
     if (_sendSms) {
       final absent = _students.where((s) => _status[s.id] == 'absent').toList();
       if (absent.isNotEmpty) {
@@ -65,15 +65,20 @@ class _AttendancePageState extends State<AttendancePage> {
             {
               'to': s.guardianPhone,
               'name': s.name,
-              'text': fillTemplate(tpl, name: s.name, roll: s.roll, date: bn(_date)),
+              'text': fillTemplate(tpl, name: s.name, date: bn(_date)),
             }
         ];
-        msg = await SmsService.sendOrQueue(msgs);
+        result = await SmsService.sendOrQueue(msgs);
       }
     }
     if (!mounted) return;
     setState(() => _saving = false);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (result != null) {
+      await showSmsResultDialog(context, result);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('হাজিরা সেভ হয়েছে')));
+    }
   }
 
   @override
@@ -217,7 +222,13 @@ class _AttendancePageState extends State<AttendancePage> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
               child: FilledButton.icon(
                 onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.check),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2.5))
+                    : const Icon(Icons.check),
                 label: Text(_saving ? 'সেভ হচ্ছে…' : 'হাজিরা সেভ করুন',
                     style: const TextStyle(fontSize: 16)),
                 style: FilledButton.styleFrom(

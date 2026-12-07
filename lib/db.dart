@@ -9,11 +9,16 @@ const List<String> defaultBatches = [
   'HSC ২০২৭ – রসায়ন',
 ];
 
+class BatchInfo {
+  final String name;
+  final int studentCount;
+  BatchInfo(this.name, this.studentCount);
+}
+
 class Student {
   final int? id;
   final String name;
   final String batch;
-  final String roll;
   final String guardianPhone;
   final String subject;
 
@@ -21,7 +26,6 @@ class Student {
     this.id,
     required this.name,
     required this.batch,
-    this.roll = '',
     required this.guardianPhone,
     this.subject = '',
   });
@@ -30,7 +34,6 @@ class Student {
         'id': id,
         'name': name,
         'batch': batch,
-        'roll': roll,
         'guardian_phone': guardianPhone,
         'subject': subject,
       };
@@ -39,7 +42,6 @@ class Student {
         id: m['id'] as int?,
         name: '${m['name'] ?? ''}',
         batch: '${m['batch'] ?? ''}',
-        roll: '${m['roll'] ?? ''}',
         guardianPhone: '${m['guardian_phone'] ?? ''}',
         subject: '${m['subject'] ?? ''}',
       );
@@ -87,21 +89,81 @@ class AppDb {
     return _db!;
   }
 
+  static Future<void> _createTables(Database d) async {
+    await d.execute(
+        'CREATE TABLE batches(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)');
+    await d.execute(
+        'CREATE TABLE students(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, batch TEXT NOT NULL, guardian_phone TEXT, subject TEXT)');
+    await d.execute(
+        'CREATE TABLE attendance(id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL, UNIQUE(student_id, date))');
+    await d.execute(
+        'CREATE TABLE sms_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_number TEXT, student_name TEXT, body TEXT, segments INTEGER, status TEXT, created_at TEXT)');
+    for (final b in defaultBatches) {
+      await d.insert('batches', {'name': b},
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
   Future<Database> _open() async {
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'coaching_sms.db');
     return openDatabase(
       path,
-      version: 1,
-      onCreate: (d, v) async {
-        await d.execute(
-            'CREATE TABLE students(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, batch TEXT NOT NULL, roll TEXT, guardian_phone TEXT, subject TEXT)');
-        await d.execute(
-            'CREATE TABLE attendance(id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL, UNIQUE(student_id, date))');
-        await d.execute(
-            'CREATE TABLE sms_log(id INTEGER PRIMARY KEY AUTOINCREMENT, to_number TEXT, student_name TEXT, body TEXT, segments INTEGER, status TEXT, created_at TEXT)');
+      version: 2,
+      onCreate: (d, v) => _createTables(d),
+      onUpgrade: (d, oldVersion, newVersion) async {
+        // v2: batches table added, legacy unused column dropped.
+        // Demo-stage data — simplest safe upgrade is a clean recreate.
+        if (oldVersion < 2) {
+          await d.execute('DROP TABLE IF EXISTS students');
+          await d.execute('DROP TABLE IF EXISTS attendance');
+          await d.execute('DROP TABLE IF EXISTS sms_log');
+          await d.execute('DROP TABLE IF EXISTS batches');
+          await _createTables(d);
+        }
       },
     );
+  }
+
+  // ---------- batches ----------
+  Future<List<String>> batches() async {
+    final d = await db;
+    final rows = await d.query('batches', orderBy: 'id');
+    return rows.map((r) => '${r['name']}').toList();
+  }
+
+  Future<List<BatchInfo>> batchCounts() async {
+    final d = await db;
+    final rows = await d.rawQuery(
+        'SELECT b.name AS name, (SELECT COUNT(*) FROM students s WHERE s.batch = b.name) AS c FROM batches b ORDER BY b.id');
+    return rows
+        .map((r) => BatchInfo('${r['name']}', (r['c'] as num).toInt()))
+        .toList();
+  }
+
+  Future<void> addBatch(String name) async {
+    final d = await db;
+    await d.insert('batches', {'name': name.trim()});
+  }
+
+  Future<void> renameBatch(String oldName, String newName) async {
+    final d = await db;
+    final b = d.batch();
+    b.update('batches', {'name': newName.trim()},
+        where: 'name = ?', whereArgs: [oldName]);
+    b.update('students', {'batch': newName.trim()},
+        where: 'batch = ?', whereArgs: [oldName]);
+    await b.commit(noResult: true);
+  }
+
+  /// Returns false (and deletes nothing) if the batch still has students.
+  Future<bool> deleteBatch(String name) async {
+    final d = await db;
+    final r = await d.rawQuery(
+        'SELECT COUNT(*) c FROM students WHERE batch = ?', [name]);
+    if ((r.first['c'] as num).toInt() > 0) return false;
+    await d.delete('batches', where: 'name = ?', whereArgs: [name]);
+    return true;
   }
 
   // ---------- students ----------
@@ -128,15 +190,6 @@ class AppDb {
   Future<int> addStudent(Student s) async {
     final d = await db;
     return d.insert('students', s.toMap()..remove('id'));
-  }
-
-  Future<List<String>> batches() async {
-    final all = await students();
-    final set = <String>{...defaultBatches};
-    for (final s in all) {
-      if (s.batch.isNotEmpty) set.add(s.batch);
-    }
-    return set.toList();
   }
 
   // ---------- attendance ----------
@@ -207,30 +260,39 @@ class AppDb {
   // ---------- seed demo data (first launch only) ----------
   Future<void> seedIfEmpty() async {
     final d = await db;
+    // Make sure the default batches exist even on upgraded installs.
+    final br = await d.rawQuery('SELECT COUNT(*) c FROM batches');
+    if ((br.first['c'] as num).toInt() == 0) {
+      final bb = d.batch();
+      for (final b in defaultBatches) {
+        bb.insert('batches', {'name': b},
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await bb.commit(noResult: true);
+    }
     final r = await d.rawQuery('SELECT COUNT(*) c FROM students');
     if ((r.first['c'] as num).toInt() > 0) return;
     const seed = [
-      ['সুমাইয়া খাতুন', 'ষষ্ঠ শ্রেণি – সকাল ব্যাচ', '১', '01799000006', ''],
-      ['সামিয়া রহমান', 'অষ্টম শ্রেণি', '৩', '01799000037', ''],
-      ['সাবরিনা ইয়াসমিন', 'HSC ২০২৭ – রসায়ন', '৫', '01799000044', 'রসায়ন'],
-      ['সানজিদা ইসলাম', 'নবম–দশম (SSC) – বিজ্ঞান', '২', '01799000024', 'বিজ্ঞান'],
-      ['সাদমান সাকিব', 'নবম–দশম (SSC) – বিজ্ঞান', '৭', '01799000021', 'বিজ্ঞান'],
-      ['সাকিব আহমেদ', 'অষ্টম শ্রেণি', '৪', '01799000019', ''],
-      ['রাকিব মিয়া', 'নবম–দশম (SSC) – বিজ্ঞান', '৯', '01799000003', 'বিজ্ঞান'],
-      ['ফারিয়া রহমান', 'অষ্টম শ্রেণি', '৬', '01799000016', ''],
-      ['মেহেদী হাসান', 'HSC ২০২৭ – রসায়ন', '৮', '01799000007', 'রসায়ন'],
-      ['নুসরাত জাহান', 'ষষ্ঠ শ্রেণি – সকাল ব্যাচ', '২', '01799000011', ''],
-      ['লাবিবা রহমান', 'নবম–দশম (SSC) – বিজ্ঞান', '১১', '01799000028', 'বিজ্ঞান'],
-      ['মাহিন আহমেদ', 'HSC ২০২৭ – রসায়ন', '১২', '01799000031', 'রসায়ন'],
+      ['সুমাইয়া খাতুন', 'ষষ্ঠ শ্রেণি – সকাল ব্যাচ', '01799000006', ''],
+      ['সামিয়া রহমান', 'অষ্টম শ্রেণি', '01799000037', ''],
+      ['সাবরিনা ইয়াসমিন', 'HSC ২০২৭ – রসায়ন', '01799000044', 'রসায়ন'],
+      ['সানজিদা ইসলাম', 'নবম–দশম (SSC) – বিজ্ঞান', '01799000024', 'বিজ্ঞান'],
+      ['সাদমান সাকিব', 'নবম–দশম (SSC) – বিজ্ঞান', '01799000021', 'বিজ্ঞান'],
+      ['সাকিব আহমেদ', 'অষ্টম শ্রেণি', '01799000019', ''],
+      ['রাকিব মিয়া', 'নবম–দশম (SSC) – বিজ্ঞান', '01799000003', 'বিজ্ঞান'],
+      ['ফারিয়া রহমান', 'অষ্টম শ্রেণি', '01799000016', ''],
+      ['মেহেদী হাসান', 'HSC ২০২৭ – রসায়ন', '01799000007', 'রসায়ন'],
+      ['নুসরাত জাহান', 'ষষ্ঠ শ্রেণি – সকাল ব্যাচ', '01799000011', ''],
+      ['লাবিবা রহমান', 'নবম–দশম (SSC) – বিজ্ঞান', '01799000028', 'বিজ্ঞান'],
+      ['মাহিন আহমেদ', 'HSC ২০২৭ – রসায়ন', '01799000031', 'রসায়ন'],
     ];
     final b = d.batch();
     for (final s in seed) {
       b.insert('students', {
         'name': s[0],
         'batch': s[1],
-        'roll': s[2],
-        'guardian_phone': s[3],
-        'subject': s[4],
+        'guardian_phone': s[2],
+        'subject': s[3],
       });
     }
     await b.commit(noResult: true);

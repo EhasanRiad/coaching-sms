@@ -14,7 +14,6 @@ class SmsHomePage extends StatefulWidget {
 
 class _SmsHomePageState extends State<SmsHomePage> {
   String _template = defaultAbsenceTemplate;
-  String _senderId = 'SCHOOL';
   int _balance = 0;
 
   @override
@@ -25,12 +24,10 @@ class _SmsHomePageState extends State<SmsHomePage> {
 
   Future<void> _loadSettings() async {
     final t = await Settings.getAbsenceTemplate();
-    final s = await Settings.getSenderId();
     final b = await Settings.getCachedBalance();
     if (!mounted) return;
     setState(() {
       _template = t;
-      _senderId = s;
       _balance = b;
     });
   }
@@ -45,7 +42,7 @@ class _SmsHomePageState extends State<SmsHomePage> {
           controller: ctrl,
           maxLines: 4,
           decoration: const InputDecoration(
-            hintText: '{name} {roll} {date} ব্যবহার করা যাবে',
+            hintText: '{name} ও {date} ব্যবহার করা যাবে',
             border: OutlineInputBorder(),
           ),
         ),
@@ -101,13 +98,13 @@ class _SmsHomePageState extends State<SmsHomePage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('SMS API সংযুক্ত',
+                        const Text('SMS সার্ভিস সংযুক্ত',
                             style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold)),
-                        Text('সেন্ডার আইডি: $_senderId',
-                            style: const TextStyle(color: Colors.white70)),
+                        const Text('সংযোগ সক্রিয় আছে',
+                            style: TextStyle(color: Colors.white70)),
                       ],
                     ),
                   ),
@@ -154,7 +151,7 @@ class _SmsHomePageState extends State<SmsHomePage> {
                       child: Text(_template),
                     ),
                     const SizedBox(height: 8),
-                    const Text('{name}  {roll}  {date} — পাঠানোর সময় নিজে নিজে বসে যাবে',
+                    const Text('{name}  {date} — পাঠানোর সময় নিজে নিজে বসে যাবে',
                         style: TextStyle(color: Colors.grey, fontSize: 12)),
                   ],
                 ),
@@ -267,6 +264,7 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
   final Set<int> _selectedIds = {};
   final _msg = TextEditingController();
   List<Student> _all = [];
+  List<String> _batchList = [];
   int _balance = 0;
   bool _sending = false;
 
@@ -279,10 +277,12 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
 
   Future<void> _load() async {
     final all = await AppDb().students();
+    final bs = await AppDb().batches();
     final bal = await Settings.getCachedBalance();
     if (!mounted) return;
     setState(() {
       _all = all;
+      _batchList = bs;
       _balance = bal;
     });
   }
@@ -315,14 +315,17 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
         {
           'to': s.guardianPhone,
           'name': s.name,
-          'text': fillTemplate(text, name: s.name, roll: s.roll, date: bn(todayIso())),
+          'text': fillTemplate(text, name: s.name, date: bn(todayIso())),
         }
     ];
-    final summary = await SmsService.sendOrQueue(msgs);
+    final result = await SmsService.sendOrQueue(msgs);
     if (!mounted) return;
-    setState(() => _sending = false);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(summary)));
-    Navigator.pop(context);
+    setState(() {
+      _sending = false;
+      _balance = result.balance;
+    });
+    await showSmsResultDialog(context, result);
+    if (mounted) Navigator.pop(context);
   }
 
   @override
@@ -353,7 +356,7 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final b in defaultBatches)
+                for (final b in _batchList)
                   FilterChip(
                     label: Text(_batches.contains(b) ? '✓ $b' : b),
                     selected: _batches.contains(b),
@@ -472,7 +475,13 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: _sending ? null : _send,
-            icon: const Icon(Icons.send),
+            icon: _sending
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2.5))
+                : const Icon(Icons.send),
             label: Text(
                 _sending ? 'পাঠানো হচ্ছে…' : '${bn(recips.length)} জনকে SMS পাঠান',
                 style: const TextStyle(fontSize: 16)),

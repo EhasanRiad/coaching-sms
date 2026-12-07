@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// English digits -> Bengali digits for display.
@@ -29,22 +30,121 @@ String todayIso() {
 }
 
 const String defaultAbsenceTemplate =
-    'প্রিয় অভিভাবক, আপনার সন্তান {name} (রোল {roll}) আজ {date} অনুপস্থিত ছিল।';
+    'প্রিয় অভিভাবক, আপনার সন্তান {name} আজ {date} অনুপস্থিত ছিল।';
 
-String fillTemplate(String tpl, {required String name, String roll = '', String date = ''}) {
-  return tpl.replaceAll('{name}', name).replaceAll('{roll}', roll).replaceAll('{date}', date);
+String fillTemplate(String tpl, {required String name, String date = ''}) {
+  return tpl.replaceAll('{name}', name).replaceAll('{date}', date);
+}
+
+/// Structured outcome of a send attempt, used by the result dialog.
+class SmsSendResult {
+  final int sent;
+  final int failed;
+  final int queued; // left as pending (no login / no internet)
+  final int cost; // credits spent on successfully sent messages
+  final int balance; // balance after the attempt
+
+  const SmsSendResult({
+    required this.sent,
+    required this.failed,
+    required this.queued,
+    required this.cost,
+    required this.balance,
+  });
+
+  bool get allSent => sent > 0 && failed == 0 && queued == 0;
+}
+
+/// Beautiful result popup shown after an SMS send finishes.
+Future<void> showSmsResultDialog(BuildContext context, SmsSendResult r) {
+  final IconData icon;
+  final Color color;
+  final String title;
+  if (r.allSent) {
+    icon = Icons.check_circle;
+    color = const Color(0xFF059669);
+    title = 'SMS পাঠানো সম্পন্ন';
+  } else if (r.sent > 0) {
+    icon = Icons.error;
+    color = const Color(0xFFD97706);
+    title = 'আংশিক SMS পাঠানো হয়েছে';
+  } else if (r.queued > 0) {
+    icon = Icons.schedule;
+    color = const Color(0xFFD97706);
+    title = 'SMS অপেক্ষমাণ আছে';
+  } else {
+    icon = Icons.cancel;
+    color = const Color(0xFFDC2626);
+    title = 'SMS পাঠানো ব্যর্থ';
+  }
+
+  Widget row(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Expanded(
+                child: Text(label, style: const TextStyle(color: Colors.grey))),
+            Text(value,
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          ],
+        ),
+      );
+
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 68, color: color),
+          const SizedBox(height: 12),
+          Text(title,
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 14),
+          if (r.sent > 0) row('সফল', '${bn(r.sent)} টি'),
+          if (r.failed > 0) row('ব্যর্থ', '${bn(r.failed)} টি'),
+          if (r.queued > 0) row('অপেক্ষমাণ', '${bn(r.queued)} টি'),
+          if (r.cost > 0) row('মোট খরচ', '${bn(r.cost)} ক্রেডিট'),
+          row('বর্তমান ব্যালেন্স', '${bn(r.balance)} ক্রেডিট'),
+          if (r.queued > 0)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'লগইন করা থাকলে ও ইন্টারনেট থাকলে SMS পাঠানো যাবে — মেসেজগুলো লগে অপেক্ষমাণ হিসেবে রাখা হয়েছে।',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            child: const Text('ঠিক আছে', style: TextStyle(fontSize: 16)),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Small settings store on SharedPreferences.
 class Settings {
   static Future<String> getInstitute() async {
     final p = await SharedPreferences.getInstance();
-    return p.getString('institute') ?? 'আপনার প্রতিষ্ঠান';
-  }
-
-  static Future<String> getSenderId() async {
-    final p = await SharedPreferences.getInstance();
-    return p.getString('sender_id') ?? 'SCHOOL';
+    return p.getString('institute') ?? 'MF English Academy';
   }
 
   static Future<String> getAbsenceTemplate() async {
@@ -65,6 +165,11 @@ class Settings {
   static Future<String?> getToken() async {
     final p = await SharedPreferences.getInstance();
     return p.getString('sb_token');
+  }
+
+  static Future<String> getEmail() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString('sb_email') ?? '';
   }
 
   static Future<void> save(String key, String value) async {
