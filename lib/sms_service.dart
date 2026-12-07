@@ -211,10 +211,11 @@ class SmsService {
       );
     }
 
-    var token = await Settings.getToken();
-    if (token == null) {
+    final savedToken = await Settings.getToken();
+    if (savedToken == null) {
       return done(0, 0, messages.length, 0);
     }
+    String token = savedToken;
 
     var sent = 0, failed = 0, queued = 0, cost = 0;
     var refreshed = false;
