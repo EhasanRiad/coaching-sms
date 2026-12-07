@@ -26,11 +26,23 @@ jobs:
             echo "android/ already exists in repo, skipping scaffold"
           fi
 
-      - name: Set app name + launcher icons
+      - name: Set app name, permissions + launcher icons
         run: |
           # App label shown on the phone: MF English Academy
           sed -i 's/android:label="[^"]*"/android:label="MF English Academy"/' android/app/src/main/AndroidManifest.xml
           grep -o 'android:label="[^"]*"' android/app/src/main/AndroidManifest.xml
+          # Release builds need the INTERNET permission in the MAIN manifest:
+          # debug builds inherit it from the debug manifest, release builds do
+          # not — without this the released app has no network access at all
+          # (v2 bug: MF Cloud login always failed on the release APK).
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
+            sed -i '/<manifest /a\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
+          fi
+          if ! grep -q 'android.permission.ACCESS_NETWORK_STATE' "$MANIFEST"; then
+            sed -i '/<manifest /a\    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' "$MANIFEST"
+          fi
+          grep 'uses-permission' "$MANIFEST" || true
           # Prepared launcher icons (generated from the academy logo)
           mkdir -p android/app/src/main/res
           cp -r android_overlay/res/* android/app/src/main/res/

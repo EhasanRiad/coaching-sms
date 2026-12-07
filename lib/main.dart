@@ -489,22 +489,22 @@ class _SettingsPageState extends State<SettingsPage> {
       _loggingIn = true;
       _loginError = null;
     });
-    final token = await SmsService.login(email, _password.text);
+    final result = await SmsService.login(email, _password.text);
     int? bal;
-    if (token != null) bal = await SmsService.fetchBalance();
+    if (result.ok) bal = await SmsService.fetchBalance();
     if (!mounted) return;
     setState(() {
       _loggingIn = false;
-      if (token != null) {
+      if (result.ok) {
         _loggedIn = true;
         _savedEmail = email;
         _password.clear();
         if (bal != null) _balance = bal;
       } else {
-        _loginError = 'লগইন ব্যর্থ হয়েছে — ইমেইল/পাসওয়ার্ড বা ইন্টারনেট সংযোগ দেখুন';
+        _loginError = result.error ?? 'লগইন ব্যর্থ হয়েছে — আবার চেষ্টা করুন';
       }
     });
-    if (token != null) _snack('লগইন হয়েছে');
+    if (result.ok) _snack('লগইন হয়েছে');
   }
 
   Future<void> _refreshBalance() async {

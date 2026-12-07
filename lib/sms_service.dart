@@ -1,9 +1,24 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'config.dart';
 import 'db.dart';
 import 'util.dart';
+
+/// Result of a login attempt: on failure [error] carries the real,
+/// human-readable reason (Bengali) so the UI can show it as-is.
+class LoginResult {
+  final bool ok;
+  final String? token;
+  final String? error;
+  const LoginResult._(this.ok, this.token, this.error);
+  factory LoginResult.success(String token) =>
+      LoginResult._(true, token, null);
+  factory LoginResult.failure(String error) =>
+      LoginResult._(false, null, error);
+}
 
 /// Online part only (MF Cloud): account login, SMS balance, and sending
 /// SMS through the cloud service. Student data never leaves the phone.
@@ -14,7 +29,43 @@ class SmsService {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  static Future<String?> login(String email, String password) async {
+  static const _noNet =
+      'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না — সংযোগ দিয়ে আবার চেষ্টা করুন';
+
+  /// Maps an auth error response body to a clear Bengali message.
+  static String _authErrorMessage(String body) {
+    String code = '';
+    String msg = '';
+    try {
+      final m = jsonDecode(body);
+      if (m is Map) {
+        code = (m['error_code'] ?? m['error'] ?? m['code'] ?? '').toString();
+        msg = (m['msg'] ?? m['message'] ?? m['error_description'] ?? '')
+            .toString();
+      }
+    } catch (_) {}
+    if (code == 'invalid_credentials' ||
+        msg.toLowerCase().contains('invalid login credentials')) {
+      return 'ইমেইল বা পাসওয়ার্ড ভুল হয়েছে';
+    }
+    if (code == 'email_not_confirmed' ||
+        msg.toLowerCase().contains('email not confirmed')) {
+      return 'ইমেইলটি এখনো নিশ্চিত করা হয়নি';
+    }
+    if (msg.isNotEmpty) return msg;
+    return 'লগইন ব্যর্থ হয়েছে — আবার চেষ্টা করুন';
+  }
+
+  static Future<void> _storeSession(Map body, {String? email}) async {
+    final p = await SharedPreferences.getInstance();
+    final token = body['access_token'] as String?;
+    if (token != null) await p.setString('sb_token', token);
+    final refresh = body['refresh_token'] as String?;
+    if (refresh != null) await p.setString('sb_refresh_token', refresh);
+    if (email != null) await p.setString('sb_email', email);
+  }
+
+  static Future<LoginResult> login(String email, String password) async {
     try {
       final r = await http
           .post(
@@ -23,12 +74,44 @@ class SmsService {
             body: jsonEncode({'email': email, 'password': password}),
           )
           .timeout(const Duration(seconds: 20));
+      if (r.statusCode != 200) {
+        return LoginResult.failure(_authErrorMessage(r.body));
+      }
+      final body = jsonDecode(r.body) as Map;
+      final token = body['access_token'] as String?;
+      if (token == null) {
+        return LoginResult.failure('লগইন ব্যর্থ হয়েছে — আবার চেষ্টা করুন');
+      }
+      await _storeSession(body, email: email);
+      return LoginResult.success(token);
+    } on SocketException {
+      return LoginResult.failure(_noNet);
+    } on TimeoutException {
+      return LoginResult.failure(_noNet);
+    } catch (_) {
+      return LoginResult.failure('লগইন ব্যর্থ হয়েছে — আবার চেষ্টা করুন');
+    }
+  }
+
+  /// Exchanges the stored refresh token for a fresh access token.
+  /// Returns the new access token, or null if refresh is impossible.
+  static Future<String?> refreshSession() async {
+    final p = await SharedPreferences.getInstance();
+    final refresh = p.getString('sb_refresh_token');
+    if (refresh == null || refresh.isEmpty) return null;
+    try {
+      final r = await http
+          .post(
+            Uri.parse('$sbUrl/auth/v1/token?grant_type=refresh_token'),
+            headers: _headers(null),
+            body: jsonEncode({'refresh_token': refresh}),
+          )
+          .timeout(const Duration(seconds: 20));
       if (r.statusCode != 200) return null;
-      final token = (jsonDecode(r.body) as Map)['access_token'] as String?;
+      final body = jsonDecode(r.body) as Map;
+      final token = body['access_token'] as String?;
       if (token == null) return null;
-      final p = await SharedPreferences.getInstance();
-      await p.setString('sb_token', token);
-      await p.setString('sb_email', email);
+      await _storeSession(body);
       return token;
     } catch (_) {
       return null;
@@ -38,29 +121,41 @@ class SmsService {
   static Future<void> logout() async {
     final p = await SharedPreferences.getInstance();
     await p.remove('sb_token');
+    await p.remove('sb_refresh_token');
     await p.remove('sb_email');
   }
 
   static Future<int?> fetchBalance() async {
-    final token = await Settings.getToken();
+    var token = await Settings.getToken();
     if (token == null) return null;
-    try {
-      final r = await http
-          .get(Uri.parse('$sbUrl/rest/v1/sms_wallet?select=balance'),
-              headers: _headers(token))
-          .timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) return null;
-      final rows = jsonDecode(r.body) as List;
-      if (rows.isEmpty) return 0;
-      final bal = ((rows.first as Map)['balance'] as num?)?.toInt() ?? 0;
-      await Settings.setCachedBalance(bal);
-      return bal;
-    } catch (_) {
-      return null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await http
+            .get(Uri.parse('$sbUrl/rest/v1/sms_wallet?select=balance'),
+                headers: _headers(token))
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode == 401 && attempt == 0) {
+          // Access token expired: refresh once and retry once.
+          final fresh = await refreshSession();
+          if (fresh == null) return null;
+          token = fresh;
+          continue;
+        }
+        if (r.statusCode != 200) return null;
+        final rows = jsonDecode(r.body) as List;
+        if (rows.isEmpty) return 0;
+        final bal = ((rows.first as Map)['balance'] as num?)?.toInt() ?? 0;
+        await Settings.setCachedBalance(bal);
+        return bal;
+      } catch (_) {
+        return null;
+      }
     }
+    return null;
   }
 
-  /// Sends one chunk (max 50). Returns decoded JSON, or a map with 'error'.
+  /// Sends one chunk (max 50). Returns decoded JSON plus a '_status' entry
+  /// with the HTTP status code, or a map with 'error'.
   /// Throws only on network-level failure.
   static Future<Map<String, dynamic>> _sendChunk(
       String token, List<Map<String, String>> msgs) async {
@@ -73,9 +168,15 @@ class SmsService {
         .timeout(const Duration(seconds: 30));
     try {
       final decoded = jsonDecode(r.body);
-      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map<String, dynamic>) {
+        decoded['_status'] = r.statusCode;
+        return decoded;
+      }
     } catch (_) {}
-    return {'error': 'সার্ভার থেকে সঠিক উত্তর পাওয়া যায়নি (${r.statusCode})'};
+    return {
+      'error': 'সার্ভার থেকে সঠিক উত্তর পাওয়া যায়নি (${r.statusCode})',
+      '_status': r.statusCode,
+    };
   }
 
   /// Writes one sms_log row per message (pending), then tries to send.
@@ -110,18 +211,28 @@ class SmsService {
       );
     }
 
-    final token = await Settings.getToken();
+    var token = await Settings.getToken();
     if (token == null) {
       return done(0, 0, messages.length, 0);
     }
 
     var sent = 0, failed = 0, queued = 0, cost = 0;
+    var refreshed = false;
     for (var i = 0; i < messages.length; i += 50) {
       final end = i + 50 > messages.length ? messages.length : i + 50;
       final chunk = messages.sublist(i, end);
       Map<String, dynamic> res;
       try {
         res = await _sendChunk(token, chunk);
+        if (res['_status'] == 401 && !refreshed) {
+          // Access token expired: refresh once and retry this chunk once.
+          refreshed = true;
+          final fresh = await refreshSession();
+          if (fresh != null) {
+            token = fresh;
+            res = await _sendChunk(token, chunk);
+          }
+        }
       } catch (_) {
         // Network failure: this chunk and the rest stay pending.
         queued += messages.length - i;
