@@ -117,9 +117,6 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
-    _amount.addListener(() {
-      if (mounted) setState(() {});
-    });
     _load();
   }
 
@@ -568,6 +565,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    _amount.addListener(() {
+      if (mounted) setState(() {});
+    });
     _load();
   }
 
@@ -584,6 +584,38 @@ class _SettingsPageState extends State<SettingsPage> {
       _savedEmail = email;
       _rechargeHistory = history;
     });
+    if (token != null) {
+      // Logged in: pull the live balance and the server-side recharge
+      // statuses so approvals (status = done) show up in the app.
+      SmsService.fetchBalance().then((b) {
+        if (mounted && b != null) setState(() => _balance = b);
+      });
+      _syncRechargeStatuses();
+    }
+  }
+
+  /// Maps server statuses onto the local history entries:
+  /// pending -> যাচাই চলছে, done -> সম্পন্ন হয়েছে, rejected -> বাতিল হয়েছে.
+  Future<void> _syncRechargeStatuses() async {
+    final statuses = await SmsService.fetchRechargeStatuses();
+    if (statuses == null || !mounted || _rechargeHistory.isEmpty) return;
+    var changed = false;
+    final updated = _rechargeHistory.map((h) {
+      final server = statuses[h['trx_id']?.toString()];
+      if (server == null) return h;
+      final label = server == 'done'
+          ? 'সম্পন্ন হয়েছে'
+          : server == 'rejected'
+              ? 'বাতিল হয়েছে'
+              : 'যাচাই চলছে';
+      if (h['status'] == label) return h;
+      changed = true;
+      return {...h, 'status': label, 'server_status': server};
+    }).toList();
+    if (!changed) return;
+    await Settings.saveRechargeHistory(updated);
+    if (!mounted) return;
+    setState(() => _rechargeHistory = updated);
   }
 
   @override
@@ -894,12 +926,20 @@ class _SettingsPageState extends State<SettingsPage> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
+                          color: h['server_status'] == 'done'
+                              ? const Color(0xFFD1FAE5)
+                              : h['server_status'] == 'rejected'
+                                  ? const Color(0xFFFEE2E2)
+                                  : const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text('${h['status'] ?? ''}',
-                            style: const TextStyle(
-                                color: Color(0xFFD97706),
+                            style: TextStyle(
+                                color: h['server_status'] == 'done'
+                                    ? const Color(0xFF059669)
+                                    : h['server_status'] == 'rejected'
+                                        ? const Color(0xFFDC2626)
+                                        : const Color(0xFFD97706),
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold)),
                       ),

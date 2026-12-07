@@ -202,4 +202,10 @@ class Settings {
     final p = await SharedPreferences.getInstance();
     await p.setString('recharge_history', jsonEncode(trimmed));
   }
+
+  static Future<void> saveRechargeHistory(
+      List<Map<String, dynamic>> list) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('recharge_history', jsonEncode(list));
+  }
 }

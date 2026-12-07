@@ -11,6 +11,8 @@ create table if not exists public.recharge_requests (
   trx_id text unique,
   sender_number text,
   credits_expected int,
+  coaching_id text,
+  credited boolean not null default false,
   status text not null default 'pending'
 );
 
@@ -25,10 +27,14 @@ create policy "recharge_insert_authenticated"
   to authenticated
   with check (true);
 
--- ইচ্ছাকৃতভাবে কোনো SELECT policy দেওয়া হয়নি:
--- অ্যাপ এই টেবিল থেকে কিছু পড়ে না (ইতিহাস ফোনেই লোকাল থাকে),
--- তাই ব্যবহারকারীরা একে অপরের অনুরোধ দেখতে পায় না।
--- অ্যাডমিন Dashboard / service role দিয়ে সব দেখতে পারবেন (RLS bypass)।
+-- ব্যবহারকারী শুধু নিজের অনুরোধের status দেখতে পারবে (অ্যাপে
+-- "যাচাই চলছে / সম্পন্ন হয়েছে" দেখানোর জন্য)।
+drop policy if exists "recharge_select_own" on public.recharge_requests;
+create policy "recharge_select_own"
+  on public.recharge_requests
+  for select
+  to authenticated
+  using (email = (auth.jwt() ->> 'email'));
 
 -- ============================================================
 -- অ্যাডমিনের কাজ (প্রতিটি অনুরোধের জন্য):

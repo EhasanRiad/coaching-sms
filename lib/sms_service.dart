@@ -165,6 +165,42 @@ class SmsService {
     return null;
   }
 
+  /// Reads this user's recharge request statuses from the server
+  /// (trx_id -> status: pending/done/rejected). Returns null when not
+  /// logged in or unreachable, so the caller keeps the local statuses.
+  static Future<Map<String, String>?> fetchRechargeStatuses() async {
+    var token = await Settings.getToken();
+    if (token == null) return null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await http
+            .get(
+                Uri.parse(
+                    '$sbUrl/rest/v1/recharge_requests?select=trx_id,status&order=created_at.desc&limit=50'),
+                headers: _headers(token))
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode == 401 && attempt == 0) {
+          final fresh = await refreshSession();
+          if (fresh == null) return null;
+          token = fresh;
+          continue;
+        }
+        if (r.statusCode != 200) return null;
+        final rows = jsonDecode(r.body) as List;
+        final out = <String, String>{};
+        for (final row in rows) {
+          final m = row as Map;
+          final trx = m['trx_id']?.toString() ?? '';
+          if (trx.isNotEmpty) out[trx] = m['status']?.toString() ?? 'pending';
+        }
+        return out;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   /// Sends one chunk (max 50). Returns decoded JSON plus a '_status' entry
   /// with the HTTP status code, or a map with 'error'.
   /// Throws only on network-level failure.
@@ -272,8 +308,9 @@ class SmsService {
   }
 
   /// Submits a bKash recharge request to the cloud `recharge_requests`
-  /// table. The admin verifies the transaction manually and only then
-  /// adds the credit — this call never adds credit by itself.
+  /// table. Also resolves the user's coaching id (my_coaching RPC) and
+  /// stores it on the request, so the database trigger can add the
+  /// credit automatically when the admin marks the request done.
   static Future<RechargeResult> submitRecharge({
     required String email,
     required num amount,
@@ -285,8 +322,22 @@ class SmsService {
     if (token == null) {
       return RechargeResult.failure('আগে MF Cloud-এ লগইন করুন');
     }
+    String? coachingId;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
+        // Best effort: which coaching this account belongs to.
+        if (coachingId == null) {
+          try {
+            final cr = await http
+                .post(Uri.parse('$sbUrl/rest/v1/rpc/my_coaching'),
+                    headers: _headers(token), body: '{}')
+                .timeout(const Duration(seconds: 15));
+            if (cr.statusCode == 200) {
+              final v = jsonDecode(cr.body);
+              if (v is String && v.isNotEmpty) coachingId = v;
+            }
+          } catch (_) {}
+        }
         final r = await http
             .post(
               Uri.parse('$sbUrl/rest/v1/recharge_requests'),
@@ -298,6 +349,7 @@ class SmsService {
                 'sender_number': senderNumber,
                 'credits_expected': credits,
                 'status': 'pending',
+                if (coachingId != null) 'coaching_id': coachingId,
               }),
             )
             .timeout(const Duration(seconds: 20));
