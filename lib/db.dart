@@ -382,6 +382,64 @@ class AppDb {
     return SmsStats(sentToday, totalSent, failed, pending, creditUsed);
   }
 
+  // ---------- backup / restore ----------
+
+  /// All local data as raw rows, ready to be JSON-encoded into a backup
+  /// file. Settings (institute, template) are added by the caller.
+  Future<Map<String, dynamic>> exportAll() async {
+    final d = await db;
+    Future<List<Map<String, dynamic>>> rows(String table) async =>
+        (await d.query(table))
+            .map((r) => Map<String, dynamic>.from(r))
+            .toList();
+    return {
+      'format': 'mf-backup-v1',
+      'exported_at': DateTime.now().toIso8601String(),
+      'students': await rows('students'),
+      'batches': await rows('batches'),
+      'attendance': await rows('attendance'),
+      'sms_log': await rows('sms_log'),
+    };
+  }
+
+  /// Replaces ALL local data with the rows from a backup made by
+  /// [exportAll]. Original ids are preserved (attendance rows reference
+  /// student ids). Runs in a single transaction: either the whole
+  /// restore lands or nothing changes.
+  Future<void> restoreAll(Map<String, dynamic> data) async {
+    if (data['format'] != 'mf-backup-v1') {
+      throw const FormatException('সঠিক MF ব্যাকআপ ফাইল নয়');
+    }
+    List<Map<String, dynamic>> rowsOf(String key) {
+      final v = data[key];
+      if (v is! List) return [];
+      return v
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+    }
+
+    final d = await db;
+    await d.transaction((txn) async {
+      await txn.delete('attendance');
+      await txn.delete('sms_log');
+      await txn.delete('students');
+      await txn.delete('batches');
+      for (final r in rowsOf('batches')) {
+        await txn.insert('batches', r);
+      }
+      for (final r in rowsOf('students')) {
+        await txn.insert('students', r);
+      }
+      for (final r in rowsOf('attendance')) {
+        await txn.insert('attendance', r);
+      }
+      for (final r in rowsOf('sms_log')) {
+        await txn.insert('sms_log', r);
+      }
+    });
+  }
+
   // ---------- seed demo data (first launch only) ----------
   Future<void> seedIfEmpty() async {
     final d = await db;

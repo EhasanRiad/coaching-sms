@@ -6,6 +6,36 @@ import 'util.dart';
 const Color _greenDark = Color(0xFF047857);
 const Color _greenLight = Color(0xFF10B981);
 
+/// Hint line under template/message fields: shows the fill-in brackets.
+/// With [onTap], tapping a chip inserts that bracket (used in editors);
+/// without it the chips are plain display chips.
+Widget bracketHint({void Function(String token)? onTap}) {
+  const tokens = ['{name}', '{date}', '{institute}'];
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text('ব্র্যাকেট বসালে নিজে নিজে বসে যাবে',
+          style: TextStyle(color: Colors.grey, fontSize: 12)),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final t in tokens)
+            if (onTap != null)
+              ActionChip(
+                label: Text(t),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => onTap(t),
+              )
+            else
+              Chip(label: Text(t), visualDensity: VisualDensity.compact),
+        ],
+      ),
+    ],
+  );
+}
+
 class SmsHomePage extends StatefulWidget {
   const SmsHomePage({super.key});
   @override
@@ -57,12 +87,27 @@ class _SmsHomePageState extends State<SmsHomePage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('অনুপস্থিতির টেমপ্লেট'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 4,
-          decoration: const InputDecoration(
-            hintText: '{name} ও {date} ব্যবহার করা যাবে',
-            border: OutlineInputBorder(),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  hintText: 'মেসেজ লিখুন…',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              bracketHint(onTap: (t) {
+                ctrl.text = ctrl.text + t;
+                ctrl.selection =
+                    TextSelection.collapsed(offset: ctrl.text.length);
+              }),
+            ],
           ),
         ),
         actions: [
@@ -169,9 +214,8 @@ class _SmsHomePageState extends State<SmsHomePage> {
                       ),
                       child: Text(_template),
                     ),
-                    const SizedBox(height: 8),
-                    const Text('{name}  {date} — পাঠানোর সময় নিজে নিজে বসে যাবে',
-                        style: TextStyle(color: Colors.grey, fontSize: 12)),
+                    const SizedBox(height: 10),
+                    bracketHint(),
                   ],
                 ),
               ),
@@ -320,10 +364,11 @@ class ComposeSmsPage extends StatefulWidget {
 }
 
 class _ComposeSmsPageState extends State<ComposeSmsPage> {
-  int _audience = 0; // 0 all, 1 by batch, 2 selected
+  int _audience = 0; // 0 all, 1 by batch, 2 selected, 3 specific numbers
   final Set<String> _batches = {};
   final Set<int> _selectedIds = {};
   final _msg = TextEditingController();
+  final _numbers = TextEditingController();
   List<Student> _all = [];
   List<String> _batchList = [];
   int _balance = 0;
@@ -334,6 +379,7 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
     super.initState();
     _load();
     _msg.addListener(() => setState(() {}));
+    _numbers.addListener(() => setState(() {}));
   }
 
   Future<void> _load() async {
@@ -351,6 +397,7 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
   @override
   void dispose() {
     _msg.dispose();
+    _numbers.dispose();
     super.dispose();
   }
 
@@ -362,21 +409,65 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
     return _all.where((s) => _selectedIds.contains(s.id)).toList();
   }
 
+  /// Parses the free-typed numbers field: entries split on comma /
+  /// newline / space, non-digits stripped (a leading + is kept), only
+  /// entries with at least 11 digits count as valid numbers.
+  List<String> _parseNumbers() {
+    final out = <String>[];
+    for (final raw in _numbers.text.split(RegExp(r'[,\n\s]+'))) {
+      final p = raw.trim();
+      if (p.isEmpty) continue;
+      final digits = p.replaceAll(RegExp(r'\D'), '');
+      if (digits.length < 11) continue;
+      final n = p.startsWith('+') ? '+$digits' : digits;
+      if (!out.contains(n)) out.add(n);
+    }
+    return out;
+  }
+
+  /// Unified send targets across all audience modes. For typed numbers
+  /// the name is the number itself, so {name} shows the number.
+  List<({String to, String name})> get _targets {
+    if (_audience == 3) {
+      return [for (final n in _parseNumbers()) (to: n, name: n)];
+    }
+    return [for (final s in _recipients) (to: s.guardianPhone, name: s.name)];
+  }
+
+  void _insertToken(String token) {
+    final start = _msg.selection.start;
+    final end = _msg.selection.end;
+    final pos = start < 0 ? _msg.text.length : start;
+    final upto = end < 0 ? pos : end;
+    _msg.text = _msg.text.replaceRange(pos, upto, token);
+    _msg.selection = TextSelection.collapsed(offset: pos + token.length);
+  }
+
   Future<void> _send() async {
-    final recips = _recipients;
     final text = _msg.text.trim();
-    if (recips.isEmpty || text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('প্রাপক ও মেসেজ দুটোই লাগবে')));
+    void snack(String m) => ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(m)));
+    if (_audience == 3 && _parseNumbers().isEmpty) {
+      snack('সঠিক মোবাইল নম্বর দিন');
+      return;
+    }
+    if (_audience != 3 && _recipients.isEmpty) {
+      snack('প্রাপক ও মেসেজ দুটোই লাগবে');
+      return;
+    }
+    if (text.isEmpty) {
+      snack(_audience == 3 ? 'মেসেজ লিখুন' : 'প্রাপক ও মেসেজ দুটোই লাগবে');
       return;
     }
     setState(() => _sending = true);
+    final institute = await Settings.getInstitute();
     final msgs = <Map<String, String>>[
-      for (final s in recips)
+      for (final t in _targets)
         {
-          'to': s.guardianPhone,
-          'name': s.name,
-          'text': fillTemplate(text, name: s.name, date: bn(todayIso())),
+          'to': t.to,
+          'name': t.name,
+          'text': fillTemplate(text,
+              name: t.name, date: bn(todayIso()), institute: institute),
         }
     ];
     final result = await SmsService.sendOrQueue(msgs);
@@ -391,9 +482,9 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final recips = _recipients;
+    final targets = _targets;
     final segs = smsSegments(_msg.text);
-    final cost = recips.length * segs;
+    final cost = targets.length * segs;
     return Scaffold(
       appBar: AppBar(title: const Text('নতুন SMS')),
       body: ListView(
@@ -401,14 +492,33 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
         children: [
           SegmentedButton<int>(
             segments: const [
-              ButtonSegment(value: 0, label: Text('সব শিক্ষার্থী')),
-              ButtonSegment(value: 1, label: Text('ব্যাচ অনুযায়ী')),
+              ButtonSegment(value: 0, label: Text('সবাই')),
+              ButtonSegment(value: 1, label: Text('ব্যাচ')),
               ButtonSegment(value: 2, label: Text('নির্বাচিত')),
+              ButtonSegment(value: 3, label: Text('নির্দিষ্ট নম্বর')),
             ],
             selected: {_audience},
             onSelectionChanged: (v) => setState(() => _audience = v.first),
           ),
           const SizedBox(height: 14),
+          if (_audience == 3) ...[
+            TextField(
+              controller: _numbers,
+              keyboardType: TextInputType.phone,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: 'মোবাইল নম্বর',
+                hintText: 'একাধিক হলে কমা দিয়ে লিখুন',
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_audience == 1) ...[
             const Text('ব্যাচ বাছাই করুন',
                 style: TextStyle(fontWeight: FontWeight.w600)),
@@ -464,7 +574,10 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
               children: [
                 const Icon(Icons.groups, color: Color(0xFF059669)),
                 const SizedBox(width: 10),
-                Text('প্রাপক: ${bn(recips.length)} জন অভিভাবক',
+                Text(
+                    _audience == 3
+                        ? 'প্রাপক: ${bn(targets.length)}টি নম্বর'
+                        : 'প্রাপক: ${bn(targets.length)} জন অভিভাবক',
                     style: const TextStyle(
                         color: Color(0xFF047857), fontWeight: FontWeight.bold)),
               ],
@@ -485,22 +598,9 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              const Expanded(
-                  child: Text('আপনার মেসেজ',
-                      style: TextStyle(fontWeight: FontWeight.w600))),
-              TextButton(
-                onPressed: () {
-                  final pos = _msg.selection.start < 0 ? _msg.text.length : _msg.selection.start;
-                  final t = _msg.text.replaceRange(pos, pos, '{name}');
-                  _msg.text = t;
-                  _msg.selection = TextSelection.collapsed(offset: pos + 6);
-                },
-                child: const Text('{name} যোগ করুন'),
-              ),
-            ],
-          ),
+          const Text('আপনার মেসেজ',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           TextField(
             controller: _msg,
             maxLines: 5,
@@ -514,6 +614,8 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          bracketHint(onTap: _insertToken),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -544,7 +646,11 @@ class _ComposeSmsPageState extends State<ComposeSmsPage> {
                         color: Colors.white, strokeWidth: 2.5))
                 : const Icon(Icons.send),
             label: Text(
-                _sending ? 'পাঠানো হচ্ছে…' : '${bn(recips.length)} জনকে SMS পাঠান',
+                _sending
+                    ? 'পাঠানো হচ্ছে…'
+                    : _audience == 3
+                        ? '${bn(targets.length)}টি নম্বরে SMS পাঠান'
+                        : '${bn(targets.length)} জনকে SMS পাঠান',
                 style: const TextStyle(fontSize: 16)),
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(56),

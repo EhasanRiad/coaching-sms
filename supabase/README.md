@@ -43,3 +43,15 @@ Automas রেসপন্সে `status: 0` = সফল। সাধারণ �
 1. **SQL (একবার করে, এই ক্রমে):** SQL Editor-এ `recharge_requests.sql` → `recharge_auto_credit.sql` → `bkash_auto_match.sql` Run করুন। শেষটা `bkash_sms` টেবিল + ম্যাচিং trigger বানায় (TrxID + পরিমাণ + প্রেরকের নম্বর — তিনটাই মিললে অনুরোধ `done`, তারপর অটো-ক্রেডিট)।
 2. **Edge Function `bkash-sms`:** Edge Functions → Deploy a new function → নাম হুবহু `bkash-sms`, **Verify JWT বন্ধ** রাখুন → `bkash-sms.ts`-এর কোড পেস্ট করে Deploy।
 3. **Secret:** Edge Functions → Secrets-এ `BKASH_LISTENER_SECRET` নামে লম্বা এলোমেলো একটা মান দিন — Listener অ্যাপে হুবহু একই মান বসাতে হবে (মিল না হলে ফাংশন 401 দেবে, কিছু জমা হবে না)।
+
+## অ্যাপ সেটিংস + Admin PWA (v6)
+
+বিকাশ নম্বর এখন সার্ভার থেকে বদলানো যায় — নতুন অ্যাপ বিল্ড লাগে না। আর অ্যাডমিনের জন্য একটি Admin PWA আছে: নতুন রিচার্জ অনুরোধ এলে পুশ নোটিফিকেশন, ক্লাউড SMS লগ দেখা, আর বিকাশ নম্বর বদলানো — সব এক জায়গায়।
+
+সেটআপের ক্রম (একবার করে):
+
+1. **SQL:** SQL Editor-এ `app_config_admin.sql` Run করুন (`recharge_requests.sql`-এর পরে)। এতে `app_config`, `admin_users` ও `push_subscriptions` টেবিল এবং অ্যাডমিন পলিসিগুলো তৈরি হবে। ফাইলের ভেতরের উদাহরণ অনুযায়ী নিজের ইমেইল `admin_users`-এ যোগ করুন।
+2. **বিকাশ নম্বর:** `app_config` টেবিলে `bkash_number` সারির value-তে আসল নম্বর বসান (অথবা পরে Admin PWA থেকে বদলান)। অ্যাপ খুললেই নতুন নম্বর টেনে নেবে।
+3. **Edge Function `notify-admin`:** নতুন রিচার্জ অনুরোধ এলে অ্যাডমিনের ব্রাউজারে পুশ পাঠায়। Edge Functions → Deploy a new function → নাম হুবহু `notify-admin`, **Verify JWT বন্ধ** রাখুন → কোড পেস্ট করে Deploy। Secrets-এ লাগবে Web Push-এর VAPID কী জোড়া (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`)।
+4. **Admin PWA:** PWA-র পেজগুলো হোস্ট করে ব্রাউজারে খুলুন → MF Cloud অ্যাকাউন্ট (অ্যাডমিন ইমেইল) দিয়ে লগইন → নোটিফিকেশনের অনুমতি দিন। এরপর থেকে নতুন রিচার্জ অনুরোধ এলেই নোটিফিকেশন আসবে।
+

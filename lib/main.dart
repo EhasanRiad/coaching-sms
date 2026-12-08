@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'attendance_page.dart';
@@ -156,13 +159,15 @@ class _DashboardPageState extends State<DashboardPage> {
     if (d == null || d.absentList.isEmpty || _sendingAbsent) return;
     setState(() => _sendingAbsent = true);
     final tpl = await Settings.getAbsenceTemplate();
+    final institute = await Settings.getInstitute();
     final date = todayIso();
     final messages = <Map<String, String>>[
       for (final s in d.absentList)
         {
           'to': s.guardianPhone,
           'name': s.name,
-          'text': fillTemplate(tpl, name: s.name, date: bn(date)),
+          'text': fillTemplate(tpl,
+              name: s.name, date: bn(date), institute: institute),
         }
     ];
     final result = await SmsService.sendOrQueue(messages);
@@ -582,6 +587,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _refreshing = false;
   bool _savingProfile = false;
   bool _submittingRecharge = false;
+  bool _backingUp = false;
+  bool _restoring = false;
+  String _bkashNumber = bkashNumber;
   List<Map<String, dynamic>> _rechargeHistory = [];
   String? _loginError;
 
@@ -600,12 +608,21 @@ class _SettingsPageState extends State<SettingsPage> {
     final token = await Settings.getToken();
     final email = await Settings.getEmail();
     final history = await Settings.getRechargeHistory();
+    final cachedBkash = await Settings.getBkashNumberCached();
     if (!mounted) return;
     setState(() {
       _balance = bal;
       _loggedIn = token != null;
       _savedEmail = email;
       _rechargeHistory = history;
+      _bkashNumber = cachedBkash ?? bkashNumber;
+    });
+    // The admin can change the bKash number on the server at any time —
+    // pick up the latest value in the background (works logged out too).
+    SmsService.fetchBkashNumber().then((v) {
+      if (mounted && v != null && v != _bkashNumber) {
+        setState(() => _bkashNumber = v);
+      }
     });
     if (token != null) {
       // Logged in: pull the live balance and the server-side recharge
@@ -672,9 +689,14 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _saveProfile() async {
     setState(() => _savingProfile = true);
     await Settings.save('institute', _institute.text.trim());
+    // Read the value back so the field shows exactly what was stored.
+    final saved = await Settings.getInstitute();
     if (!mounted) return;
-    setState(() => _savingProfile = false);
-    _snack('সেভ হয়েছে');
+    setState(() {
+      _savingProfile = false;
+      _institute.text = saved;
+    });
+    _snack('প্রতিষ্ঠানের নাম সেভ হয়েছে');
   }
 
   Future<void> _login() async {
@@ -858,7 +880,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         const Text('bKash (পার্সোনাল)',
                             style:
                                 TextStyle(color: Colors.grey, fontSize: 12)),
-                        Text(bn(bkashNumber),
+                        Text(bn(_bkashNumber),
                             style: const TextStyle(
                                 fontSize: 17, fontWeight: FontWeight.bold)),
                       ],
@@ -867,7 +889,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   OutlinedButton.icon(
                     onPressed: () async {
                       await Clipboard.setData(
-                          const ClipboardData(text: bkashNumber));
+                          ClipboardData(text: _bkashNumber));
                       _snack('নম্বর কপি হয়েছে');
                     },
                     icon: const Icon(Icons.copy, size: 16),
@@ -1017,6 +1039,170 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  // ---------- data backup / restore ----------
+
+  Future<void> _exportBackup() async {
+    if (_backingUp) return;
+    setState(() => _backingUp = true);
+    try {
+      final data = await AppDb().exportAll();
+      data['settings'] = {
+        'institute': await Settings.getInstitute(),
+        'absence_template': await Settings.getAbsenceTemplate(),
+      };
+      final bytes = utf8.encode(jsonEncode(data));
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'ব্যাকআপ সেভ করুন',
+        fileName: 'mf-backup-${todayIso()}.json',
+        bytes: bytes,
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (path != null) {
+        // Some Android pickers return a path without writing the bytes —
+        // write them ourselves when the file is missing/empty.
+        try {
+          final f = File(path);
+          if (!await f.exists() || await f.length() == 0) {
+            await f.writeAsBytes(bytes, flush: true);
+          }
+        } catch (_) {}
+        _snack('ব্যাকআপ সেভ হয়েছে');
+      }
+    } catch (e) {
+      _snack('ব্যাকআপ নেওয়া যায়নি: $e');
+    } finally {
+      if (mounted) setState(() => _backingUp = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    if (_restoring) return;
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    Map<String, dynamic> data;
+    try {
+      final String content;
+      if (file.bytes != null) {
+        content = utf8.decode(file.bytes!);
+      } else if (file.path != null) {
+        content = await File(file.path!).readAsString();
+      } else {
+        _snack('ফাইল পড়া যায়নি');
+        return;
+      }
+      final decoded = jsonDecode(content);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['format'] != 'mf-backup-v1') {
+        _snack('এটা সঠিক MF ব্যাকআপ ফাইল নয়');
+        return;
+      }
+      data = decoded;
+    } catch (_) {
+      _snack('এটা সঠিক MF ব্যাকআপ ফাইল নয়');
+      return;
+    }
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('রিস্টোর করবেন?'),
+        content: const Text(
+            'বর্তমান সব ডাটা মুছে ব্যাকআপের ডাটা বসবে। নিশ্চিত?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('বাতিল')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('রিস্টোর করুন')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _restoring = true);
+    try {
+      await AppDb().restoreAll(data);
+      final st = data['settings'];
+      if (st is Map) {
+        if (st['institute'] != null) {
+          await Settings.save('institute', '${st['institute']}');
+        }
+        if (st['absence_template'] != null) {
+          await Settings.save('absence_template', '${st['absence_template']}');
+        }
+      }
+      if (!mounted) return;
+      setState(() => _restoring = false);
+      _snack('রিস্টোর সম্পন্ন');
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _restoring = false);
+      _snack('রিস্টোর করা যায়নি: $e');
+    }
+  }
+
+  Widget _backupCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.backup_outlined, color: Color(0xFF4338CA)),
+                SizedBox(width: 8),
+                Text('ডাটা ব্যাকআপ ও রিস্টোর',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+                'ছাত্র, ব্যাচ, হাজিরা ও SMS লগ — সব ডাটার একটি ফাইল তৈরি করে রাখুন। ফোন বদলালে বা অ্যাপ মুছে গেলে ওই ফাইল দিয়ে সব ফিরে পাবেন।',
+                style: TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 12),
+            _gradientButton(
+              onPressed: _backingUp ? null : _exportBackup,
+              loading: _backingUp,
+              label: 'ব্যাকআপ নিন (.json)',
+              loadingLabel: 'ব্যাকআপ হচ্ছে…',
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _restoring ? null : _restoreBackup,
+                icon: _restoring
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2.5))
+                    : const Icon(Icons.restore_outlined, size: 19),
+                label: Text(_restoring ? 'রিস্টোর হচ্ছে…' : 'রিস্টোর করুন'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF4338CA),
+                  side: const BorderSide(color: Color(0xFFC7D2FE)),
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _logoBadge(double size) => Container(
         width: size,
         height: size,
@@ -1087,172 +1273,224 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// Gradient header band shared by the MF Cloud login/account cards.
+  Widget _cloudHeader({required List<Widget> children}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF3730A3), Color(0xFF6D28D9), Color(0xFF7C3AED)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Column(children: children),
+    );
+  }
+
   Widget _loginCard() {
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-        child: Column(
-          children: [
-            _logoBadge(76),
-            const SizedBox(height: 14),
-            const Text('MF Cloud-এ লগইন করুন',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            const Text('SMS ব্যালেন্স দেখতে ও SMS পাঠাতে লগইন করুন',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey)),
-            const SizedBox(height: 18),
-            TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              decoration: _dec('ইমেইল', Icons.mail_outline),
-            ),
+      elevation: 3,
+      shadowColor: const Color(0x26000000),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          _cloudHeader(children: [
+            _logoBadge(72),
             const SizedBox(height: 12),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              decoration: _dec('পাসওয়ার্ড', Icons.lock_outline),
-            ),
-            if (_loginError != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(12),
+            const Text('MF Cloud',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 3),
+            const Text('SMS সার্ভিসে সংযুক্ত হোন',
+                style: TextStyle(color: Colors.white70, fontSize: 13.5)),
+          ]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _email,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: _dec('ইমেইল', Icons.mail_outline),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.error_outline,
-                        color: Color(0xFFDC2626), size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(_loginError!,
-                          style: const TextStyle(color: Color(0xFF991B1B))),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _password,
+                  obscureText: true,
+                  decoration: _dec('পাসওয়ার্ড', Icons.lock_outline),
+                ),
+                if (_loginError != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFECACA)),
                     ),
-                  ],
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline,
+                            color: Color(0xFFDC2626), size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(_loginError!,
+                              style:
+                                  const TextStyle(color: Color(0xFF991B1B))),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                _gradientButton(
+                  onPressed: _loggingIn ? null : _login,
+                  loading: _loggingIn,
+                  label: 'লগইন করুন',
+                  loadingLabel: 'লগইন হচ্ছে…',
                 ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            _gradientButton(
-              onPressed: _loggingIn ? null : _login,
-              loading: _loggingIn,
-              label: 'লগইন করুন',
-              loadingLabel: 'লগইন হচ্ছে…',
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _accountCard() {
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      elevation: 3,
+      shadowColor: const Color(0x26000000),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cloudHeader(children: [
             Row(
               children: [
                 _logoBadge(52),
                 const SizedBox(width: 12),
                 const Expanded(
-                  child: Text('MF Cloud অ্যাকাউন্ট',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD1FAE5),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.check_circle,
-                          size: 15, color: Color(0xFF059669)),
-                      SizedBox(width: 4),
-                      Text('সংযুক্ত আছে',
-                          style: TextStyle(
-                              color: Color(0xFF059669),
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                const Icon(Icons.mail_outline, size: 18, color: Colors.grey),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(_savedEmail,
-                      style: const TextStyle(fontSize: 15)),
-                ),
-              ],
-            ),
-            const Divider(height: 28),
-            Row(
-              children: [
-                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('SMS ব্যালেন্স',
-                          style: TextStyle(color: Colors.grey, fontSize: 13)),
-                      SizedBox(height: 2),
+                      Text('MF Cloud',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold)),
+                      Text('আপনার SMS অ্যাকাউন্ট',
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 13)),
                     ],
                   ),
                 ),
               ],
             ),
-            Row(
+          ]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${bn(_balance)} ক্রেডিট',
-                    style: const TextStyle(
-                        fontSize: 24, fontWeight: FontWeight.bold)),
-                const Spacer(),
-                _refreshing
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2.5))
-                    : IconButton(
-                        onPressed: _refreshBalance,
-                        icon: const Icon(Icons.refresh,
-                            color: Color(0xFF4338CA)),
-                        tooltip: 'ব্যালেন্স রিফ্রেশ',
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD1FAE5),
+                        borderRadius: BorderRadius.circular(20),
                       ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.check_circle,
+                              size: 15, color: Color(0xFF059669)),
+                          SizedBox(width: 4),
+                          Text('সংযুক্ত আছে',
+                              style: TextStyle(
+                                  color: Color(0xFF059669),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    _refreshing
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2.5))
+                        : IconButton(
+                            onPressed: _refreshBalance,
+                            icon: const Icon(Icons.refresh,
+                                color: Color(0xFF4338CA)),
+                            tooltip: 'ব্যালেন্স রিফ্রেশ',
+                          ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Icon(Icons.mail_outline,
+                        size: 18, color: Colors.grey),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(_savedEmail,
+                          style: const TextStyle(fontSize: 15)),
+                    ),
+                  ],
+                ),
+                const Divider(height: 28),
+                const Text('SMS ব্যালেন্স',
+                    style: TextStyle(color: Colors.grey, fontSize: 13)),
+                const SizedBox(height: 2),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('${bn(_balance)}',
+                        style: const TextStyle(
+                            fontSize: 32, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 6),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 5),
+                      child: Text('ক্রেডিট',
+                          style: TextStyle(
+                              fontSize: 15,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text('≈ ৳${bn((_balance * smsRateTaka).round())}',
+                    style: const TextStyle(color: Colors.grey, fontSize: 14)),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _logout,
+                    icon: const Icon(Icons.logout, size: 19),
+                    label: const Text('লগআউট'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                      side: const BorderSide(color: Color(0xFFFECACA)),
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 2),
-            Text('≈ ৳${bn((_balance * smsRateTaka).round())}',
-                style: const TextStyle(color: Colors.grey, fontSize: 14)),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _logout,
-                icon: const Icon(Icons.logout, size: 19),
-                label: const Text('লগআউট'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFDC2626),
-                  side: const BorderSide(color: Color(0xFFFECACA)),
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1298,24 +1536,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 14),
           _securityCard(),
           const SizedBox(height: 14),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('কীভাবে কাজ করে',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 8),
-                  Text(
-                      'ছাত্র, ব্যাচ, হাজিরা ও SMS লগ — সব ডাটা শুধু এই ফোনেই থাকে (অফলাইন)। '
-                      'শুধু SMS পাঠানো ও ক্রেডিট ব্যালেন্সের জন্য ইন্টারনেট লাগে। '
-                      'ক্রেডিট শেষ হলে অ্যাডমিন আপনার MF Cloud অ্যাকাউন্টে নতুন ক্রেডিট যোগ করে দেবেন।'),
-                ],
-              ),
-            ),
-          ),
+          _backupCard(),
         ],
       ),
     );

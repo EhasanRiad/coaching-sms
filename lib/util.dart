@@ -33,8 +33,12 @@ String todayIso() {
 const String defaultAbsenceTemplate =
     'প্রিয় অভিভাবক, আপনার সন্তান {name} আজ {date} অনুপস্থিত ছিল।';
 
-String fillTemplate(String tpl, {required String name, String date = ''}) {
-  return tpl.replaceAll('{name}', name).replaceAll('{date}', date);
+String fillTemplate(String tpl,
+    {required String name, String date = '', String institute = ''}) {
+  return tpl
+      .replaceAll('{name}', name)
+      .replaceAll('{date}', date)
+      .replaceAll('{institute}', institute);
 }
 
 /// Structured outcome of a send attempt, used by the result dialog.
@@ -171,6 +175,14 @@ class Settings {
   static Future<String> getEmail() async {
     final p = await SharedPreferences.getInstance();
     return p.getString('sb_email') ?? '';
+  }
+
+  /// Last bKash number fetched from the server (app_config), if any.
+  /// Falls back to null so callers can use the built-in default.
+  static Future<String?> getBkashNumberCached() async {
+    final p = await SharedPreferences.getInstance();
+    final v = p.getString('bkash_number_cached');
+    return (v == null || v.isEmpty) ? null : v;
   }
 
   static Future<void> save(String key, String value) async {

@@ -165,6 +165,32 @@ class SmsService {
     return null;
   }
 
+  /// Fetches the current bKash recharge number from the server
+  /// (app_config table, key 'bkash_number') so the admin can change it
+  /// without an app update. Uses the user token when logged in, the
+  /// public key otherwise. Caches the value on success; returns null
+  /// when unreachable or unset, so callers keep the cached/default one.
+  static Future<String?> fetchBkashNumber() async {
+    final token = await Settings.getToken();
+    try {
+      final r = await http
+          .get(
+              Uri.parse(
+                  '$sbUrl/rest/v1/app_config?key=eq.bkash_number&select=value'),
+              headers: _headers(token))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) return null;
+      final rows = jsonDecode(r.body) as List;
+      if (rows.isEmpty) return null;
+      final v = ((rows.first as Map)['value'] ?? '').toString().trim();
+      if (v.isEmpty) return null;
+      await Settings.save('bkash_number_cached', v);
+      return v;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Reads this user's recharge request statuses from the server
   /// (trx_id -> status: pending/done/rejected). Returns null when not
   /// logged in or unreachable, so the caller keeps the local statuses.

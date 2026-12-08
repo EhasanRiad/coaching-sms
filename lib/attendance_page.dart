@@ -60,12 +60,14 @@ class _AttendancePageState extends State<AttendancePage> {
       final absent = _students.where((s) => _status[s.id] == 'absent').toList();
       if (absent.isNotEmpty) {
         final tpl = await Settings.getAbsenceTemplate();
+        final institute = await Settings.getInstitute();
         final msgs = <Map<String, String>>[
           for (final s in absent)
             {
               'to': s.guardianPhone,
               'name': s.name,
-              'text': fillTemplate(tpl, name: s.name, date: bn(_date)),
+              'text': fillTemplate(tpl,
+                  name: s.name, date: bn(_date), institute: institute),
             }
         ];
         result = await SmsService.sendOrQueue(msgs);
