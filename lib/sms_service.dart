@@ -248,22 +248,36 @@ class SmsService {
       )));
     }
 
-    Future<SmsSendResult> done(int sent, int failed, int queued, int cost) async {
+    final savedToken = await Settings.getToken();
+    if (savedToken == null) {
       return SmsSendResult(
-        sent: sent,
-        failed: failed,
-        queued: queued,
-        cost: cost,
+        sent: 0,
+        failed: 0,
+        queued: messages.length,
+        cost: 0,
         balance: await Settings.getCachedBalance(),
       );
     }
+    final r = await _deliver(savedToken, ids, messages, segs);
+    if (r.sent > 0) await fetchBalance();
+    return SmsSendResult(
+      sent: r.sent,
+      failed: r.failed,
+      queued: r.queued,
+      cost: r.cost,
+      balance: await Settings.getCachedBalance(),
+    );
+  }
 
-    final savedToken = await Settings.getToken();
-    if (savedToken == null) {
-      return done(0, 0, messages.length, 0);
-    }
+  /// Shared delivery loop for sendOrQueue and flushPending: sends the
+  /// already-logged [messages] in chunks of 50 and updates their log rows.
+  static Future<({int sent, int failed, int queued, int cost})> _deliver(
+      String savedToken,
+      List<int> ids,
+      List<Map<String, String>> messages,
+      List<int> segs) async {
+    final db = AppDb();
     String token = savedToken;
-
     var sent = 0, failed = 0, queued = 0, cost = 0;
     var refreshed = false;
     for (var i = 0; i < messages.length; i += 50) {
@@ -303,8 +317,45 @@ class SmsService {
       sent += s;
       failed += f;
     }
-    if (sent > 0) await fetchBalance();
-    return done(sent, failed, queued, cost);
+    return (sent: sent, failed: failed, queued: queued, cost: cost);
+  }
+
+  static bool _flushing = false;
+
+  /// Sends every SMS still sitting in 'pending' (queued while offline or
+  /// logged out). Called automatically when the app opens and whenever
+  /// connectivity comes back. Returns a result only when something was
+  /// actually attempted and resolved; null when there is nothing to do,
+  /// no login, still offline, or a flush is already running.
+  static Future<SmsSendResult?> flushPending() async {
+    if (_flushing) return null;
+    _flushing = true;
+    try {
+      final db = AppDb();
+      final rows = await db.getPendingSms();
+      if (rows.isEmpty) return null;
+      final savedToken = await Settings.getToken();
+      if (savedToken == null) return null;
+      final ids = rows.map((e) => e.id ?? 0).toList();
+      final messages = rows
+          .map((e) => {'to': e.toNumber, 'name': e.studentName, 'text': e.body})
+          .toList();
+      final segs = rows.map((e) => e.segments).toList();
+      final r = await _deliver(savedToken, ids, messages, segs);
+      if (r.sent > 0) await fetchBalance();
+      if (r.sent == 0 && r.failed == 0) return null;
+      return SmsSendResult(
+        sent: r.sent,
+        failed: r.failed,
+        queued: r.queued,
+        cost: r.cost,
+        balance: await Settings.getCachedBalance(),
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      _flushing = false;
+    }
   }
 
   /// Submits a bKash recharge request to the cloud `recharge_requests`

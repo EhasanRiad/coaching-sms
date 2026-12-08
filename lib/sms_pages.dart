@@ -15,6 +15,8 @@ class SmsHomePage extends StatefulWidget {
 class _SmsHomePageState extends State<SmsHomePage> {
   String _template = defaultAbsenceTemplate;
   int _balance = 0;
+  int _pendingCount = 0;
+  bool _flushingNow = false;
 
   @override
   void initState() {
@@ -25,11 +27,28 @@ class _SmsHomePageState extends State<SmsHomePage> {
   Future<void> _loadSettings() async {
     final t = await Settings.getAbsenceTemplate();
     final b = await Settings.getCachedBalance();
+    final pending = (await AppDb().getPendingSms()).length;
     if (!mounted) return;
     setState(() {
       _template = t;
       _balance = b;
+      _pendingCount = pending;
     });
+  }
+
+  Future<void> _flushNow() async {
+    if (_flushingNow) return;
+    setState(() => _flushingNow = true);
+    final result = await SmsService.flushPending();
+    if (!mounted) return;
+    setState(() => _flushingNow = false);
+    if (result != null) {
+      await showSmsResultDialog(context, result);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('পাঠানো যায়নি — ইন্টারনেট সংযোগ ও MF Cloud লগইন দেখুন')));
+    }
+    _loadSettings();
   }
 
   Future<void> _editTemplate() async {
@@ -158,6 +177,48 @@ class _SmsHomePageState extends State<SmsHomePage> {
               ),
             ),
             const SizedBox(height: 16),
+            if (_pendingCount > 0) ...[
+              Card(
+                color: const Color(0xFFFEF3C7),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.schedule_send,
+                          color: Color(0xFFD97706)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('অপেক্ষমাণ SMS: ${bn(_pendingCount)}টি',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
+                            const Text(
+                                'ইন্টারনেট এলেই নিজে নিজে চলে যাবে',
+                                style: TextStyle(
+                                    color: Colors.black54, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: _flushingNow ? null : _flushNow,
+                        style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFD97706)),
+                        child: _flushingNow
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Text('এখনই পাঠান'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             const Text('সাম্প্রতিক SMS',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),

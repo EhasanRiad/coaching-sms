@@ -269,6 +269,15 @@ class AppDb {
     await d.update('sms_log', {'status': status}, where: 'id = ?', whereArgs: [id]);
   }
 
+  /// SMS rows still waiting to be sent (queued while offline / logged out),
+  /// oldest first — used by the automatic flush when internet returns.
+  Future<List<SmsLogEntry>> getPendingSms() async {
+    final d = await db;
+    final rows = await d.query('sms_log',
+        where: 'status = ?', whereArgs: ['pending'], orderBy: 'id ASC');
+    return rows.map(SmsLogEntry.fromMap).toList();
+  }
+
   Future<List<SmsLogEntry>> recentSmsLog({int limit = 30}) async {
     final d = await db;
     final rows = await d.query('sms_log', orderBy: 'id DESC', limit: limit);

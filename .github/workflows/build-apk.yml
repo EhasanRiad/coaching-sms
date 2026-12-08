@@ -58,6 +58,27 @@ jobs:
       - name: Build release APK (arm64)
         run: flutter build apk --release --target-platform android-arm64
 
+      # Re-sign with the FIXED release key (GitHub Secrets) so every build
+      # has the SAME signature and new versions install OVER the old one.
+      # Without this, each CI run signs with a fresh debug key and Android
+      # refuses every update ("App not installed").
+      - name: Re-sign APK with fixed release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "KEYSTORE_BASE64 secret missing"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mf-release.jks"
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$ANDROID_HOME/build-tools/$BT/zipalign" -f -p 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$ANDROID_HOME/build-tools/$BT/apksigner" sign \
+            --ks "$RUNNER_TEMP/mf-release.jks" --ks-key-alias mf \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \
+            --out "$RUNNER_TEMP/app-signed.apk" "$RUNNER_TEMP/aligned.apk"
+          cp "$RUNNER_TEMP/app-signed.apk" "$APK"
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" | head -3
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
