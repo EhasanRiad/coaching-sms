@@ -43,6 +43,37 @@ jobs:
             sed -i '/<manifest /a\    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' "$MANIFEST"
           fi
           grep 'uses-permission' "$MANIFEST" || true
+          # file_picker's lifecycle dependency requires compileSdk >= 36.
+          # Raising only the APP module was not enough (v6.1): the failing
+          # check runs inside the file_picker PLUGIN module, which has its
+          # own compileSdk (34). And a subprojects{afterEvaluate} block in
+          # the root file failed in v6.2 ("project is already evaluated")
+          # because Flutter evaluates plugin projects early. So: raise the
+          # app module AND register a gradle.beforeProject hook that sets
+          # compileSdk 36 on every project right before it evaluates.
+          python3 - << 'PYEOF'
+          import re
+          p = 'android/app/build.gradle.kts'
+          s = open(p).read()
+          s2 = re.sub(r'compileSdk\s*=\s*(flutter\.compileSdkVersion|\d+)', 'compileSdk = 36', s, count=1)
+          open(p, 'w').write(s2)
+          print('app compileSdk patched:', s2 != s)
+          root = 'android/build.gradle.kts'
+          rs = open(root).read()
+          if 'MF_COMPILE_SDK_FIX' not in rs:
+              rs += '''
+          // MF_COMPILE_SDK_FIX: plugins (file_picker) must also compile
+          // against SDK 36 for the lifecycle AAR metadata check.
+          gradle.beforeProject {
+              afterEvaluate {
+                  extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.setCompileSdkVersion(36)
+              }
+          }
+          '''
+              open(root, 'w').write(rs)
+              print('root beforeProject override added')
+          PYEOF
+          grep -n 'compileSdk' android/app/build.gradle.kts
           # Prepared launcher icons (generated from the academy logo)
           mkdir -p android/app/src/main/res
           cp -r android_overlay/res/* android/app/src/main/res/

@@ -100,11 +100,31 @@ class _ReportsPageState extends State<ReportsPage> {
   @override
   Widget build(BuildContext context) {
     final attended = _present + _late;
-    final pct = _totalStudents == 0
-        ? 0
-        : (attended * 100 / _totalStudents).round();
+    final marked = _present + _absent + _late;
+    final pct = marked == 0 ? 0 : (attended * 100 / marked).round();
     return Scaffold(
       appBar: AppBar(
+        leading: Container(
+          width: 42,
+          height: 42,
+          margin: const EdgeInsets.only(left: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(13),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
+        leadingWidth: 60,
         title: const Text('রিপোর্ট',
             style: TextStyle(fontWeight: FontWeight.bold)),
       ),
@@ -113,74 +133,81 @@ class _ReportsPageState extends State<ReportsPage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [
+                // ---------- Header ring card ----------
                 Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    padding: const EdgeInsets.all(18),
+                    child: Row(
                       children: [
-                        _sectionTitle('আজকের সারসংক্ষেপ'),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _statTile('মোট ছাত্র', bn(_totalStudents),
-                                    _indigo, Icons.groups)),
-                            const SizedBox(width: 12),
-                            Expanded(
-                                child: _statTile('উপস্থিত', bn(_present),
-                                    _green, Icons.check_circle_outline)),
-                          ],
+                        SizedBox(
+                          width: 104,
+                          height: 104,
+                          child: CustomPaint(
+                            painter: _RingPainter(pct / 100),
+                            child: Center(
+                              child: Text('${bn(pct)}%',
+                                  style: const TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.bold,
+                                      color: cMintDark)),
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _statTile('অনুপস্থিত', bn(_absent), _red,
-                                    Icons.cancel_outlined)),
-                            const SizedBox(width: 12),
-                            Expanded(
-                                child: _statTile('দেরি', bn(_late), _amber,
-                                    Icons.schedule_outlined)),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            const Expanded(
-                                child: Text('হাজিরার হার',
-                                    style: TextStyle(color: Colors.grey))),
-                            Text('${bn(pct)}%',
-                                style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: _teal)),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: LinearProgressIndicator(
-                            value: pct / 100,
-                            minHeight: 10,
-                            color: _teal,
-                            backgroundColor: const Color(0xFFE0F2F1),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('আজকের হাজিরার হার',
+                                  style: TextStyle(
+                                      color: Colors.grey, fontSize: 13.5)),
+                              const SizedBox(height: 4),
+                              RichText(
+                                text: TextSpan(
+                                  style: const TextStyle(
+                                      color: Colors.black87,
+                                      fontFamily: 'HindSiliguri'),
+                                  children: [
+                                    TextSpan(
+                                        text: bn(attended),
+                                        style: const TextStyle(
+                                            fontSize: 30,
+                                            fontWeight: FontWeight.bold)),
+                                    TextSpan(
+                                        text: ' / ${bn(marked)}',
+                                        style: const TextStyle(
+                                            fontSize: 17,
+                                            color: Colors.grey)),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                  '${bn(_absent)} অনুপস্থিত • ${bn(_late)} দেরি',
+                                  style: const TextStyle(
+                                      color: Colors.grey, fontSize: 13)),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
+                // ---------- Per-batch today ----------
+                _sectionTitle('ব্যাচ অনুযায়ী আজ'),
                 Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _sectionTitle('ব্যাচ অনুযায়ী আজকের হাজিরা'),
                         if (_batches.isEmpty)
-                          const Text('কোনো ব্যাচ নেই',
-                              style: TextStyle(color: Colors.grey)),
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: Text('কোনো ব্যাচ নেই',
+                                style: TextStyle(color: Colors.grey)),
+                          ),
                         for (final b in _batches) ...[
                           Row(
                             children: [
@@ -189,94 +216,92 @@ class _ReportsPageState extends State<ReportsPage> {
                                     style: const TextStyle(
                                         fontWeight: FontWeight.w600)),
                               ),
-                              Text(
-                                  'মোট ${bn(b.total)}',
-                                  style:
-                                      const TextStyle(color: Colors.grey)),
+                              if (b.present + b.absent + b.late == 0)
+                                const Text('বাকি',
+                                    style: TextStyle(
+                                        color: cAmberDark,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13))
+                              else
+                                Text(
+                                    '${bn(b.total == 0 ? 0 : ((b.present + b.late) * 100 / b.total).round())}%',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold)),
                             ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'উপস্থিত ${bn(b.present)} • অনুপস্থিত ${bn(b.absent)} • দেরি ${bn(b.late)}',
-                            style: const TextStyle(
-                                color: Colors.grey, fontSize: 13),
                           ),
                           const SizedBox(height: 6),
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(7),
                             child: LinearProgressIndicator(
                               value: b.total == 0
                                   ? 0
                                   : (b.present + b.late) / b.total,
-                              minHeight: 8,
-                              color: _teal,
-                              backgroundColor: const Color(0xFFE0F2F1),
+                              minHeight: 9,
+                              color: (b.present + b.absent + b.late) == 0
+                                  ? const Color(0xFFE5E7EB)
+                                  : cMint,
+                              backgroundColor: const Color(0xFFEFF6F1),
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 13),
                         ],
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
+                // ---------- Last 7 days bars ----------
+                _sectionTitle('গত ৭ দিন'),
                 Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionTitle('গত ৭ দিনের হাজিরা'),
-                        for (final d in _days) ...[
-                          Row(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                    child: _days.isEmpty
+                        ? const Text('ডাটা নেই',
+                            style: TextStyle(color: Colors.grey))
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              Expanded(child: Text(bn(d.date))),
-                              Text(
-                                d.marked == 0
-                                    ? 'হাজিরা নেওয়া হয়নি'
-                                    : '${bn(d.present)} / ${bn(d.marked)} • ${bn((d.present * 100 / d.marked).round())}%',
-                                style: TextStyle(
-                                    color: d.marked == 0
-                                        ? Colors.grey
-                                        : Colors.black87,
-                                    fontWeight: d.marked == 0
-                                        ? FontWeight.normal
-                                        : FontWeight.w600),
-                              ),
+                              for (var i = 0; i < _days.length; i++)
+                                Expanded(child: _dayBar(_days[i], i == _days.length - 1)),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: LinearProgressIndicator(
-                              value: d.marked == 0 ? 0 : d.present / d.marked,
-                              minHeight: 8,
-                              color: _indigo,
-                              backgroundColor: const Color(0xFFEDE9FE),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                        ],
-                      ],
-                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
+                // ---------- SMS report tiles ----------
+                _sectionTitle('SMS রিপোর্ট'),
+                Row(
+                  children: [
+                    Expanded(
+                        child: _smsTile('আজ পাঠানো', '${bn(_sms.sentToday)}',
+                            cMintBg, cMintDark)),
+                    const SizedBox(width: 9),
+                    Expanded(
+                        child: _smsTile('মোট পাঠানো', '${bn(_sms.totalSent)}',
+                            cLavBg, cIndigo)),
+                    const SizedBox(width: 9),
+                    Expanded(
+                        child: _smsTile('ব্যর্থ', '${bn(_sms.failed)}', cRoseBg,
+                            cRoseDark)),
+                    const SizedBox(width: 9),
+                    Expanded(
+                        child: _smsTile('অপেক্ষমাণ', '${bn(_sms.pending)}',
+                            cAmberBg, cAmberDark)),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 13),
+                    child: Row(
                       children: [
-                        _sectionTitle('SMS রিপোর্ট'),
-                        _smsRow('আজ পাঠানো', '${bn(_sms.sentToday)} টি'),
-                        _smsRow('মোট পাঠানো', '${bn(_sms.totalSent)} টি'),
-                        _smsRow('ব্যর্থ', '${bn(_sms.failed)} টি', color: _red),
-                        _smsRow('অপেক্ষমাণ', '${bn(_sms.pending)} টি',
-                            color: _amber),
-                        const Divider(height: 20),
-                        _smsRow('মোট ক্রেডিট খরচ',
-                            '${bn(_sms.creditUsed)} ক্রেডিট'),
+                        const Expanded(
+                            child: Text('মোট ক্রেডিট খরচ',
+                                style: TextStyle(color: Colors.grey))),
+                        Text('${bn(_sms.creditUsed)} ক্রেডিট',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 15)),
                       ],
                     ),
                   ),
@@ -285,4 +310,105 @@ class _ReportsPageState extends State<ReportsPage> {
             ),
     );
   }
+
+  Widget _dayBar(DayAttendance d, bool isToday) {
+    final ratio = d.marked == 0 ? 0.0 : d.present / d.marked;
+    final dt = DateTime.tryParse(d.date);
+    final label = dt == null
+        ? ''
+        : isToday
+            ? 'আজ'
+            : '${bn(dt.day)}/${bn(dt.month)}';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 30,
+          height: 84,
+          alignment: Alignment.bottomCenter,
+          child: Container(
+            width: 30,
+            height: d.marked == 0 ? 6 : (8 + ratio * 76),
+            decoration: BoxDecoration(
+              color: d.marked == 0
+                  ? const Color(0xFFE9EAF3)
+                  : isToday
+                      ? cIndigo
+                      : const Color(0xFFB9BDF0),
+              borderRadius: BorderRadius.circular(9),
+            ),
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(label,
+            style: TextStyle(
+                fontSize: 11.5,
+                color: isToday ? cIndigo : Colors.grey,
+                fontWeight: isToday ? FontWeight.bold : FontWeight.normal)),
+      ],
+    );
+  }
+
+  Widget _smsTile(String label, String value, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Text(label,
+              style: TextStyle(
+                  color: fg, fontSize: 12, fontWeight: FontWeight.w600),
+              textAlign: TextAlign.center),
+          const SizedBox(height: 5),
+          Text(value,
+              style: TextStyle(
+                  color: fg, fontSize: 21, fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String t) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(t,
+            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
+      );
+}
+
+/// Simple ring (donut) painter for the attendance-rate header.
+class _RingPainter extends CustomPainter {
+  final double ratio; // 0..1
+  _RingPainter(this.ratio);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 11.0;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width - stroke) / 2;
+    final bg = Paint()
+      ..color = const Color(0xFFE3F4EA)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    canvas.drawCircle(center, radius, bg);
+    if (ratio > 0) {
+      final fg = Paint()
+        ..color = cMint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -1.5708,
+        6.2832 * ratio.clamp(0, 1),
+        false,
+        fg,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.ratio != ratio;
 }

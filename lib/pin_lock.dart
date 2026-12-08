@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'util.dart';
 
-const Color _indigo = Color(0xFF4338CA);
-const Color _bg = Color(0xFFF2F3F9);
+const Color _indigo = cIndigo;
+const Color _bg = cBg;
 
 String _pinHash(String pin) => sha256.convert(utf8.encode(pin)).toString();
 
@@ -143,9 +144,9 @@ class _PinGateState extends State<PinGate> {
           onTap: onTap,
           child: Center(
             child: child ??
-                Text(label,
+                Text(bn(label),
                     style: const TextStyle(
-                        fontSize: 26, fontWeight: FontWeight.w600)),
+                        fontSize: 27, fontWeight: FontWeight.w600)),
           ),
         ),
       ),
@@ -198,9 +199,16 @@ class _PinGateState extends State<PinGate> {
             ? 'নিশ্চিত করতে একই পিন আবার দিন'
             : 'নিরাপত্তার জন্য একটি ৪-সংখ্যার পিন সেট করুন');
     return Scaffold(
-      backgroundColor: _bg,
-      body: SafeArea(
-        child: Center(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Colors.white, Color(0xFFE9F7EF), Color(0xFFEFF0FD)],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
             child: Column(
@@ -255,6 +263,7 @@ class _PinGateState extends State<PinGate> {
                 _keypad(),
               ],
             ),
+          ),
           ),
         ),
       ),

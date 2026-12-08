@@ -15,6 +15,21 @@ String bn(Object? v) {
 
 bool isUnicodeText(String t) => t.runes.any((r) => r > 127);
 
+// ---------- v7 design palette (soft, teacher-friendly) ----------
+const Color cIndigo = Color(0xFF5A54D1); // প্রাইমারি: নরম ইন্ডিগো
+const Color cIndigoDark = Color(0xFF463FB4);
+const Color cBg = Color(0xFFF7F7FC); // ব্যাকগ্রাউন্ড: অফ-হোয়াইট
+const Color cMintBg = Color(0xFFD9F6E6); // উপস্থিত: মিন্ট সবুজ
+const Color cMint = Color(0xFF0EA968);
+const Color cMintDark = Color(0xFF047857);
+const Color cRoseBg = Color(0xFFFDE8E8); // অনুপস্থিত: নরম গোলাপি
+const Color cRose = Color(0xFFF43F5E);
+const Color cRoseDark = Color(0xFFE11D48);
+const Color cAmberBg = Color(0xFFFEF3C7); // দেরি: হালকা অ্যাম্বার
+const Color cAmber = Color(0xFFF59E0B);
+const Color cAmberDark = Color(0xFFD97706);
+const Color cLavBg = Color(0xFFE7E9FC); // হালকা ল্যাভেন্ডার (হিরো/চিপ)
+
 /// SMS segments: ASCII 160 (long: 153/segment), Unicode 70 (long: 67/segment).
 int smsSegments(String t) {
   if (t.isEmpty) return 0;

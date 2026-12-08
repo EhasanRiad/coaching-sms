@@ -50,6 +50,17 @@ alter table public.app_config enable row level security;
 alter table public.admin_users enable row level security;
 alter table public.push_subscriptions enable row level security;
 
+-- ---------- admin_users পলিসি ----------
+-- জরুরি: নিচের সব policy admin_users থেকে exists() দিয়ে যাচাই করে।
+-- এই টেবিলে নিজের সারি দেখার অনুমতি না থাকলে যাচাই সবসময় false
+-- হয়ে প্রতিটা অ্যাডমিন কাজে RLS এরর আসবে।
+drop policy if exists "admin_users_self_check" on public.admin_users;
+create policy "admin_users_self_check"
+  on public.admin_users
+  for select
+  to authenticated
+  using (email = (auth.jwt() ->> 'email'));
+
 -- ---------- app_config পলিসি ----------
 -- সবাই (লগইন ছাড়াও) শুধু বিকাশ নম্বরটা পড়তে পারবে।
 drop policy if exists "app_config_read_bkash" on public.app_config;
@@ -76,6 +87,15 @@ create policy "app_config_admin_update"
   to authenticated
   using (exists (select 1 from public.admin_users a
                  where a.email = (auth.jwt() ->> 'email')))
+  with check (exists (select 1 from public.admin_users a
+                      where a.email = (auth.jwt() ->> 'email')));
+
+-- PWA upsert-এর জন্য INSERT policy-ও লাগে (না হলে RLS এরর আসে)
+drop policy if exists "app_config_admin_insert" on public.app_config;
+create policy "app_config_admin_insert"
+  on public.app_config
+  for insert
+  to authenticated
   with check (exists (select 1 from public.admin_users a
                       where a.email = (auth.jwt() ->> 'email')));
 

@@ -251,6 +251,25 @@ class AppDb {
     return (r.first['c'] as num).toInt();
   }
 
+  /// Per-student attendance rate: student_id -> percent (0-100) of
+  /// present+late over all marked days. Students with no marks are absent
+  /// from the map.
+  Future<Map<int, int>> studentAttendanceRates() async {
+    final d = await db;
+    final rows = await d.rawQuery(
+        "SELECT student_id, "
+        "SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END) AS p, "
+        "COUNT(*) AS m FROM attendance GROUP BY student_id");
+    final out = <int, int>{};
+    for (final r in rows) {
+      final m = (r['m'] as num).toInt();
+      if (m == 0) continue;
+      out[(r['student_id'] as num).toInt()] =
+          (((r['p'] as num).toInt()) * 100 / m).round();
+    }
+    return out;
+  }
+
   // ---------- sms_log ----------
   Future<int> addSmsLog(SmsLogEntry e) async {
     final d = await db;
