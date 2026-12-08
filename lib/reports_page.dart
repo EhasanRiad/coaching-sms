@@ -370,12 +370,6 @@ class _ReportsPageState extends State<ReportsPage> {
       ),
     );
   }
-
-  Widget _sectionTitle(String t) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(t,
-            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
-      );
 }
 
 /// Simple ring (donut) painter for the attendance-rate header.
